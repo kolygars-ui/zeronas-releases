@@ -1,4 +1,5 @@
 use crate::error::{AppError, AppResult};
+use crate::process_log::LogEvent;
 use crate::state::AppState;
 use crate::zt_proxy;
 use serde::Serialize;
@@ -663,12 +664,30 @@ pub async fn save_external_file(
     let effective =
         zt_proxy::effective_ftps_config(&app, &cfg, &app_cfg.zerotier_network_id).await?;
     let client = state.inner.ftps.connect(&effective, &password).await?;
-    let written = state
+    let result = state
         .inner
         .ftps
         .upload_file(&client, &remote_path, &local)
-        .await?;
+        .await;
     state.inner.ftps.reset().await;
+    match &result {
+        Ok(written) => state.inner.logs.record(
+            LogEvent::new("external_save", "success", "Сохранение изменённого файла на NAS")
+                .description(format!("Файл сохранён на NAS: /{remote_path}"))
+                .source(local.to_string_lossy().to_string())
+                .destination(format!("/{remote_path}"))
+                .bytes(*written)
+                .files(1),
+        ),
+        Err(error) => state.inner.logs.record(
+            LogEvent::new("external_save", "error", "Сохранение изменённого файла на NAS")
+                .description(format!("Не удалось сохранить /{remote_path}"))
+                .source(local.to_string_lossy().to_string())
+                .destination(format!("/{remote_path}"))
+                .error(error.to_string()),
+        ),
+    }
+    let written = result?;
     Ok(format!(
         "Сохранено на NAS: {} ({written} байт)",
         remote_path

@@ -11,6 +11,7 @@ import type {
   FtpsConfig,
   GalleryItem,
   GalleryList,
+  LogsResponse,
   DeleteResult,
   MediaRef,
   PlanetInfo,
@@ -18,6 +19,7 @@ import type {
   RuntimeInfo,
   SettingsInput,
   SetupInput,
+  SyncActive,
   SyncJob,
   SyncMode,
   SyncProgress,
@@ -239,6 +241,10 @@ export const api = {
     channel.onmessage = onProgress;
     return invoke<SyncSummary>("sync_run_job", { id, onProgress: channel });
   },
+  syncStatus: () => invoke<SyncActive | null>("sync_status"),
+  logsList: (limit?: number) =>
+    invoke<LogsResponse>("logs_list", { limit }),
+  logsClear: () => invoke<void>("logs_clear"),
   ztStatus: (zerotierMode?: ZerotierMode) =>
     invoke<ZtStatus>("zt_status", { zerotierMode }),
   ztJoin: (networkId: string, zerotierMode?: ZerotierMode) =>

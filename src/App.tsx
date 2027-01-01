@@ -15,18 +15,20 @@ import FilesView from "./components/FilesView";
 import FolderTree from "./components/FolderTree";
 import GalleryView from "./components/GalleryView";
 import SyncView from "./components/SyncView";
+import LogsView from "./components/LogsView";
 import SettingsView from "./components/SettingsView";
 import Viewer from "./components/Viewer";
 import ArchiveViewer from "./components/ArchiveViewer";
 import CloudMark from "./components/CloudMark";
 import { applyTheme } from "./theme";
 
-type Tab = "files" | "gallery" | "sync" | "settings";
+type Tab = "files" | "gallery" | "sync" | "logs" | "settings";
 
 const titles: Record<Tab, string> = {
   files: "Файлы на NAS",
   gallery: "Галерея",
   sync: "Синхронизация",
+  logs: "Логи процессов",
   settings: "Настройки",
 };
 
@@ -34,6 +36,7 @@ const icons: Record<Tab, string> = {
   files: "F",
   gallery: "G",
   sync: "S",
+  logs: "L",
   settings: "N",
 };
 
@@ -41,6 +44,7 @@ const shortTitles: Record<Tab, string> = {
   files: "Файлы",
   gallery: "Галерея",
   sync: "Синхр.",
+  logs: "Логи",
   settings: "Настройки",
 };
 
@@ -532,6 +536,7 @@ export default function App() {
               onConfigChange={setConfig}
             />
           </div>
+          {tab === "logs" && <LogsView />}
           {tab === "settings" && (
             <SettingsView
               android={config.android}

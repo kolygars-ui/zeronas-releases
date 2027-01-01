@@ -37,6 +37,40 @@ export interface SyncJob {
   intervalMinutes: number;
   deleteEnabled: boolean;
   lastSync: number;
+  lastSuccess: number;
+}
+
+export interface SyncActive {
+  jobId: string;
+  label: string;
+  phase: string;
+  current: number;
+  total: number;
+  file: string;
+  bytes: number;
+  skipped: number;
+  failed: number;
+  message: string | null;
+  startedAt: number;
+}
+
+export interface LogEntry {
+  id: string;
+  timestamp: number;
+  kind: string;
+  status: string;
+  title: string;
+  description: string;
+  source: string;
+  destination: string;
+  bytes: number;
+  files: number;
+  error: string;
+}
+
+export interface LogsResponse {
+  path: string;
+  entries: LogEntry[];
 }
 
 export type ConnectionMode = "local" | "zerotier" | "wireguard";

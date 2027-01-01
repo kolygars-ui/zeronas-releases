@@ -1,10 +1,28 @@
 use crate::config::{self, AppConfig};
 use crate::error::{AppError, AppResult};
 use crate::ftps_service::FtpsService;
+use crate::process_log::ProcessLogger;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use zeroize::Zeroize;
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncActive {
+    pub job_id: String,
+    pub label: String,
+    pub phase: String,
+    pub current: usize,
+    pub total: usize,
+    pub file: String,
+    pub bytes: u64,
+    pub skipped: usize,
+    pub failed: usize,
+    pub message: Option<String>,
+    pub started_at: i64,
+}
 
 pub struct Inner {
     pub config: RwLock<AppConfig>,
@@ -15,6 +33,8 @@ pub struct Inner {
     pub media_lock: tokio::sync::Mutex<()>,
     pub ftps_lock: tokio::sync::Mutex<()>,
     pub sync_lock: tokio::sync::Mutex<()>,
+    pub sync_active: Mutex<Option<SyncActive>>,
+    pub logs: ProcessLogger,
     pub wireguard: crate::wireguard::WireGuardNode,
     pub ai: crate::ai_api::AiServer,
     pub transfers: crate::transfer::TransferManager,
@@ -40,6 +60,8 @@ impl AppState {
                 media_lock: tokio::sync::Mutex::new(()),
                 ftps_lock: tokio::sync::Mutex::new(()),
                 sync_lock: tokio::sync::Mutex::new(()),
+                sync_active: Mutex::new(None),
+                logs: ProcessLogger::new(),
                 wireguard: crate::wireguard::WireGuardNode::new(),
                 ai: crate::ai_api::AiServer::new(),
                 transfers: crate::transfer::TransferManager::new(),
@@ -52,6 +74,7 @@ impl AppState {
 
     pub fn init(&self, app: &tauri::AppHandle) -> AppResult<()> {
         let dir = config::config_dir(app)?;
+        self.inner.logs.configure(&dir);
         let cfg = AppConfig::load(&dir);
         let password = config::load_password(&dir, &cfg.ftps);
         self.inner.ftps.set_stable(cfg.stable_mode);

@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorText, formatBytes } from "../api";
 import type {
   PublicConfig,
+  SyncActive,
   SyncJob,
   SyncMode,
   SyncProgress,
@@ -46,6 +47,32 @@ function intervalLabel(minutes: number): string {
   return `${minutes} мин.`;
 }
 
+function formatDateTime(seconds: number): string {
+  if (!seconds) return "";
+  return new Date(seconds * 1000).toLocaleString("ru-RU");
+}
+
+function phaseLabel(phase: string): string {
+  switch (phase) {
+    case "starting":
+      return "Подготовка";
+    case "upload":
+      return "Загрузка на NAS";
+    case "download":
+      return "Скачивание с NAS";
+    case "delete":
+      return "Удаление";
+    case "gallery":
+      return "Галерея";
+    case "android":
+      return "Android → NAS";
+    case "done":
+      return "Завершение";
+    default:
+      return phase || "Выполняется";
+  }
+}
+
 function runLabel(job: SyncJob): string {
   if (job.mode === "upload_manual") return "Синхронизировать на NAS";
   if (job.mode === "download_manual") return "Синхронизировать с NAS";
@@ -69,10 +96,40 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
   const [runningId, setRunningId] = useState("");
   const [progress, setProgress] = useState<SyncProgress | null>(null);
   const [summary, setSummary] = useState<SyncSummary | null>(null);
+  const [activeSync, setActiveSync] = useState<SyncActive | null>(null);
+  const activeRef = useRef<SyncActive | null>(null);
 
   useEffect(() => {
     setTreeUri(config.androidTreeUri ?? "");
   }, [config.androidTreeUri]);
+
+  useEffect(() => {
+    let disposed = false;
+    const poll = async () => {
+      try {
+        const active = await api.syncStatus();
+        if (disposed) return;
+        const hadActive = activeRef.current;
+        activeRef.current = active;
+        setActiveSync(active);
+        if (hadActive && !active) {
+          try {
+            onConfigChange(await api.getConfig());
+          } catch {
+            // ignore refresh errors while polling
+          }
+        }
+      } catch {
+        // backend may be busy; retry on the next tick
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 1000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [onConfigChange]);
 
   const resetForm = () => {
     setEditingId("");
@@ -411,7 +468,18 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
         {config.syncJobs.length === 0 && (
           <div className="empty">Пока нет заданий синхронизации</div>
         )}
-        {config.syncJobs.map((job) => (
+        {config.syncJobs.map((job) => {
+          const activeForJob = activeSync?.jobId === job.id ? activeSync : null;
+          const localProgress = runningId === job.id ? progress : null;
+          const isRunning = Boolean(activeForJob) || Boolean(localProgress);
+          const displayTotal = activeForJob?.total ?? localProgress?.total ?? 0;
+          const displayCurrent = activeForJob?.current ?? localProgress?.current ?? 0;
+          const displayBytes = activeForJob?.bytes ?? localProgress?.bytes ?? 0;
+          const displaySkipped = activeForJob?.skipped ?? localProgress?.skipped ?? 0;
+          const displayFailed = activeForJob?.failed ?? localProgress?.failed ?? 0;
+          const displayFile = activeForJob?.file || localProgress?.file || "";
+          const displayMessage = activeForJob?.message ?? localProgress?.message ?? null;
+          return (
           <div className="job" key={job.id}>
             <div className="job-head">
               <span className="nav-icon">
@@ -424,27 +492,35 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
               <button
                 className="btn"
                 onClick={() => void run(job)}
-                disabled={runningId === job.id || busy}
+                disabled={isRunning || busy || activeSync !== null}
               >
-                {runningId === job.id ? "Синхронизация…" : runLabel(job)}
+                {isRunning ? "Синхронизация…" : runLabel(job)}
               </button>
               <button
                 className="btn"
                 onClick={() => edit(job)}
-                disabled={runningId === job.id}
+                disabled={isRunning}
               >
                 Изменить
               </button>
               <button
                 className="btn danger ghost"
                 onClick={() => void remove(job)}
-                disabled={runningId === job.id}
+                disabled={isRunning}
               >
                 Удалить
               </button>
             </div>
             <div className="hint mono sync-job-local" style={{ marginTop: 6 }}>
               LOCAL: {describeLocal(job)}
+            </div>
+            <div className="hint sync-last-success" style={{ marginTop: 4 }}>
+              {job.lastSuccess
+                ? `Последняя успешная синхронизация: ${formatDateTime(job.lastSuccess)}`
+                : "Успешных синхронизаций ещё не было"}
+              {job.lastSync > job.lastSuccess
+                ? ` · последняя попытка: ${formatDateTime(job.lastSync)}`
+                : ""}
             </div>
             <div className="row small muted" style={{ marginTop: 6 }}>
               <span>{modeLabel(job.mode)}</span>
@@ -457,35 +533,57 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
                   type="checkbox"
                   checked={job.deleteEnabled}
                   onChange={() => void toggleDelete(job)}
-                  disabled={busy || runningId === job.id}
+                  disabled={busy || isRunning}
                 />
                 Удаление файлов
               </label>
             </div>
-            {runningId === job.id && progress && (
-              <div style={{ marginTop: 10 }}>
-                <div className="progress">
-                  <div
-                    style={{
-                      width: `${progress.total ? (progress.current / progress.total) * 100 : 0}%`,
-                    }}
-                  />
+            {isRunning && (
+              <div className="sync-running-box">
+                <div className="row small">
+                  <strong>
+                    {activeForJob
+                      ? `Идёт синхронизация: ${phaseLabel(activeForJob.phase)}`
+                      : "Запуск синхронизации…"}
+                  </strong>
+                  {activeForJob?.startedAt ? (
+                    <span className="muted">
+                      · начата {formatDateTime(activeForJob.startedAt)}
+                    </span>
+                  ) : null}
+                  <span className="spacer" />
+                  {displayTotal > 0 && (
+                    <span className="mono">
+                      {displayCurrent}/{displayTotal}
+                    </span>
+                  )}
                 </div>
+                {displayTotal > 0 && (
+                  <div className="progress" style={{ marginTop: 6 }}>
+                    <div
+                      style={{
+                        width: `${Math.min(100, (displayCurrent / displayTotal) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                )}
                 <div className="row small muted" style={{ marginTop: 5 }}>
                   <span>
-                    {progress.current}/{progress.total}
-                  </span>
-                  <span className="spacer" />
-                  <span>
-                    {formatBytes(progress.bytes)} · пропущено: {progress.skipped} · ошибок:{" "}
-                    {progress.failed}
+                    {formatBytes(displayBytes)} · пропущено: {displaySkipped} · ошибок:{" "}
+                    {displayFailed}
                   </span>
                 </div>
-                {progress.file && <div className="hint mono">{progress.file}</div>}
+                {displayFile && <div className="hint mono">{displayFile}</div>}
+                {displayMessage && (
+                  <div className="error" style={{ marginTop: 6 }}>
+                    {displayMessage}
+                  </div>
+                )}
               </div>
             )}
           </div>
-        ))}
+          );
+        })}
         {summary && (
           <div className="success" style={{ marginTop: 12 }}>
             Загружено: {summary.uploaded}, скачано: {summary.downloaded}, удалено:{" "}

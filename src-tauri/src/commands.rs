@@ -3,7 +3,8 @@ use crate::android_progress;
 use crate::config::{self, AppConfig, CertificateInfo, FtpsConfig, SyncJob, SyncSource};
 use crate::error::{AppError, AppResult};
 use crate::ftps_service::{file_kind, join_rel, normalize_rel, FileEntry, FtpsService};
-use crate::state::AppState;
+use crate::process_log::{LogEntry, LogEvent};
+use crate::state::{AppState, SyncActive};
 use crate::sync::{self, SyncProgress, SyncSummary};
 use crate::zerotier::{self, ZtStatus};
 #[cfg(target_os = "android")]
@@ -1424,7 +1425,7 @@ pub async fn sync_gallery(
             })
             .collect()
     });
-    sync::run_gallery(
+    let result = sync::run_gallery(
         &app,
         &state,
         &remote_path,
@@ -1432,7 +1433,42 @@ pub async fn sync_gallery(
         conflict_policy.as_deref().unwrap_or("skip"),
         &on_progress,
     )
-    .await
+    .await;
+    let destination = format!("/{}", normalize_rel(&remote_path));
+    match &result {
+        Ok(summary) => state.inner.logs.record(
+            LogEvent::new(
+                "gallery",
+                if summary.failed > 0 { "error" } else { "success" },
+                "Загрузка галереи на NAS",
+            )
+            .description(format!(
+                "Загружено: {}, пропущено: {}, ошибок: {}",
+                summary.uploaded, summary.skipped, summary.failed
+            ))
+            .source("Галерея телефона")
+            .destination(destination)
+            .bytes(summary.bytes)
+            .files(summary.uploaded)
+            .error(
+                summary
+                    .errors
+                    .iter()
+                    .take(20)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ),
+        ),
+        Err(error) => state.inner.logs.record(
+            LogEvent::new("gallery", "error", "Загрузка галереи на NAS")
+                .description("Не удалось загрузить галерею на NAS")
+                .source("Галерея телефона")
+                .destination(destination)
+                .error(error.to_string()),
+        ),
+    }
+    result
 }
 
 #[tauri::command]
@@ -1498,6 +1534,7 @@ pub fn sync_add_job(
         interval_minutes: interval_minutes.unwrap_or(15).clamp(1, 1440),
         delete_enabled: delete_enabled.unwrap_or(false),
         last_sync: 0,
+        last_success: 0,
     };
     let mut cfg = state.config();
     cfg.sync_jobs.push(job.clone());
@@ -1612,6 +1649,41 @@ pub fn sync_remove_job(state: State<'_, AppState>, id: String) -> AppResult<Publ
         let _ = std::fs::remove_file(dir.join("sync-state").join(format!("{id}.json")));
     }
     Ok(public_config(&state))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogsResponse {
+    pub path: String,
+    pub entries: Vec<LogEntry>,
+}
+
+#[tauri::command]
+pub fn logs_list(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> AppResult<LogsResponse> {
+    let limit = limit.unwrap_or(500).clamp(1, 5000);
+    let entries = state.inner.logs.list(limit)?;
+    Ok(LogsResponse {
+        path: state.inner.logs.path_string(),
+        entries,
+    })
+}
+
+#[tauri::command]
+pub fn logs_clear(state: State<'_, AppState>) -> AppResult<()> {
+    state.inner.logs.clear()
+}
+
+#[tauri::command]
+pub fn sync_status(state: State<'_, AppState>) -> Option<SyncActive> {
+    state
+        .inner
+        .sync_active
+        .lock()
+        .ok()
+        .and_then(|active| active.clone())
 }
 
 #[tauri::command]
@@ -1883,6 +1955,14 @@ async fn upload_items(
 
     let total = items.len();
     let total_files = total;
+    let source_label = if total == 1 {
+        items[0].source.to_string_lossy().to_string()
+    } else if let Some(parent) = items.first().and_then(|item| item.source.parent()) {
+        format!("{} ({} файлов)", parent.display(), total)
+    } else {
+        format!("{total} файлов")
+    };
+    let destination_label = format!("/{}", normalize_rel(remote_dir));
     let _ = on_progress.send(SyncProgress {
         phase: "start".to_string(),
         current: 0,
@@ -2080,6 +2160,30 @@ async fn upload_items(
             result.uploaded, result.failed
         ),
     );
+    state.inner.logs.record(
+        LogEvent::new(
+            "upload",
+            if result.failed > 0 { "error" } else { "success" },
+            "Загрузка на NAS",
+        )
+        .description(format!(
+            "Загружено: {} из {}, ошибок: {}",
+            result.uploaded, total, result.failed
+        ))
+        .source(source_label)
+        .destination(destination_label)
+        .bytes(bytes_done)
+        .files(result.uploaded)
+        .error(
+            result
+                .errors
+                .iter()
+                .take(20)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; "),
+        ),
+    );
     Ok(result)
 }
 
@@ -2129,7 +2233,7 @@ pub async fn upload_files(
         }
     }
 
-    upload_items(
+    let result = upload_items(
         &app,
         &state,
         &remote_dir,
@@ -2137,7 +2241,17 @@ pub async fn upload_files(
         media_only.unwrap_or(false),
         on_progress,
     )
-    .await
+    .await;
+    if let Err(error) = &result {
+        state.inner.logs.record(
+            LogEvent::new("upload", "error", "Загрузка файлов на NAS")
+                .description("Не удалось выполнить загрузку файлов")
+                .source("Выбранные файлы")
+                .destination(format!("/{}", normalize_rel(&remote_dir)))
+                .error(error.to_string()),
+        );
+    }
+    result
 }
 
 #[tauri::command]
@@ -2162,7 +2276,18 @@ pub async fn upload_folder(
                 }
             })
             .collect();
-        upload_items(&app, &state, &remote_dir, items, false, on_progress).await
+        let result =
+            upload_items(&app, &state, &remote_dir, items, false, on_progress).await;
+        if let Err(error) = &result {
+            state.inner.logs.record(
+                LogEvent::new("upload", "error", "Загрузка папки на NAS")
+                    .description("Не удалось выполнить загрузку папки")
+                    .source("Выбранная папка")
+                    .destination(format!("/{}", normalize_rel(&remote_dir)))
+                    .error(error.to_string()),
+            );
+        }
+        result
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -2179,7 +2304,18 @@ pub async fn upload_folder(
                 items.extend(folder_upload_items(&path));
             }
         }
-        upload_items(&app, &state, &remote_dir, items, false, on_progress).await
+        let result =
+            upload_items(&app, &state, &remote_dir, items, false, on_progress).await;
+        if let Err(error) = &result {
+            state.inner.logs.record(
+                LogEvent::new("upload", "error", "Загрузка папки на NAS")
+                    .description("Не удалось выполнить загрузку папки")
+                    .source("Выбранная папка")
+                    .destination(format!("/{}", normalize_rel(&remote_dir)))
+                    .error(error.to_string()),
+            );
+        }
+        result
     }
 }
 
@@ -2283,6 +2419,13 @@ pub async fn download_file(
             .inner
             .transfers
             .finish(&app, &transfer_id, Some(error.to_string()));
+        state.inner.logs.record(
+            LogEvent::new("download", "error", "Скачивание файла")
+                .description(format!("Не удалось скачать файл {name}"))
+                .source(format!("/{remote_path}"))
+                .destination("Локальное устройство")
+                .error(error.to_string()),
+        );
         return Err(error);
     }
     let downloaded_len = std::fs::metadata(&temp_path)
@@ -2319,11 +2462,20 @@ pub async fn download_file(
         let _ = tokio::fs::remove_file(&temp_path).await;
         state.inner.transfers.finish(&app, &transfer_id, None);
         android_progress::update(&app, "Скачивание файла", "Готово", 1, 1, true).await;
-        return Ok(value
+        let saved_path = value
             .get("path")
             .and_then(|value| value.as_str())
             .unwrap_or("Download/ZeroNAS")
-            .to_string());
+            .to_string();
+        state.inner.logs.record(
+            LogEvent::new("download", "success", "Скачивание файла")
+                .description(format!("Файл скачан: {name}"))
+                .source(format!("/{remote_path}"))
+                .destination(saved_path.clone())
+                .bytes(downloaded_len)
+                .files(1),
+        );
+        return Ok(saved_path);
     }
 
     #[cfg(not(target_os = "android"))]
@@ -2376,7 +2528,14 @@ pub async fn download_file(
             } else {
                 let _ = std::fs::remove_file(&temp_path);
                 state.inner.transfers.finish(&app, &transfer_id, None);
-                return Ok(format!("Пропущено: {}", target.to_string_lossy()));
+                let skipped = format!("Пропущено: {}", target.to_string_lossy());
+                state.inner.logs.record(
+                    LogEvent::new("download", "success", "Скачивание файла")
+                        .description(format!("Файл уже существует — пропущен: {name}"))
+                        .source(format!("/{remote_path}"))
+                        .destination(target.to_string_lossy().to_string()),
+                );
+                return Ok(skipped);
             }
         }
         std::fs::copy(&temp_path, &target)?;
@@ -2389,6 +2548,14 @@ pub async fn download_file(
             "download",
             "Скачивание завершено",
             &format!("Файл сохранён: {}", target.display()),
+        );
+        state.inner.logs.record(
+            LogEvent::new("download", "success", "Скачивание файла")
+                .description(format!("Файл скачан: {name}"))
+                .source(format!("/{remote_path}"))
+                .destination(target.to_string_lossy().to_string())
+                .bytes(downloaded_len)
+                .files(1),
         );
         Ok(target.to_string_lossy().to_string())
     }
@@ -2833,6 +3000,30 @@ pub async fn download_gallery(
         message: None,
     });
     state.inner.ftps.reset().await;
+    state.inner.logs.record(
+        LogEvent::new(
+            "download",
+            if result.failed > 0 { "error" } else { "success" },
+            "Скачивание папки с NAS",
+        )
+        .description(format!(
+            "Скачано: {}, пропущено: {}, ошибок: {} из {}",
+            result.downloaded, result.skipped, result.failed, total
+        ))
+        .source(format!("/{}", root.trim_matches('/')))
+        .destination(result.destination.clone())
+        .bytes(result.bytes)
+        .files(result.downloaded)
+        .error(
+            result
+                .errors
+                .iter()
+                .take(20)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; "),
+        ),
+    );
     Ok(result)
 }
 #[tauri::command]
@@ -2856,6 +3047,7 @@ pub async fn delete_paths(
     let _guard = state.inner.ftps_lock.lock().await;
     let app_cfg = state.config();
     let password = state.password()?;
+    let requested = paths.clone();
     let mut result = DeleteResult {
         deleted: 0,
         failed: 0,
@@ -2900,6 +3092,36 @@ pub async fn delete_paths(
             }
         }
     }
+    state.inner.logs.record(
+        LogEvent::new(
+            "delete",
+            if result.failed > 0 { "error" } else { "success" },
+            "Удаление файлов и папок",
+        )
+        .description(format!(
+            "Удалено: {}, ошибок: {}",
+            result.deleted, result.failed
+        ))
+        .source(
+            requested
+                .iter()
+                .take(20)
+                .map(|path| format!("/{}", normalize_rel(path)))
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
+        .destination("Корзина / удалено с NAS")
+        .files(result.deleted)
+        .error(
+            result
+                .errors
+                .iter()
+                .take(20)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; "),
+        ),
+    );
     Ok(result)
 }
 #[tauri::command]
@@ -2918,5 +3140,21 @@ pub async fn create_folder(
     if relative.is_empty() {
         return Err(AppError::msg("Пустой путь папки"));
     }
-    state.inner.ftps.create_dir_path(&client, &relative).await
+    let result = state.inner.ftps.create_dir_path(&client, &relative).await;
+    match &result {
+        Ok(()) => state.inner.logs.record(
+            LogEvent::new("mkdir", "success", "Создание папки")
+                .description(format!("Папка создана: /{relative}"))
+                .source("Создание на NAS")
+                .destination(format!("/{relative}")),
+        ),
+        Err(error) => state.inner.logs.record(
+            LogEvent::new("mkdir", "error", "Создание папки")
+                .description(format!("Не удалось создать папку /{relative}"))
+                .source("Создание на NAS")
+                .destination(format!("/{relative}"))
+                .error(error.to_string()),
+        ),
+    }
+    result
 }

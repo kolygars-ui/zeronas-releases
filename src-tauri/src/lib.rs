@@ -8,6 +8,7 @@ mod ftps_service;
 mod integration;
 mod media;
 mod preview;
+mod process_log;
 mod state;
 mod sync;
 mod transfer;
@@ -324,7 +325,10 @@ pub fn run() {
             commands::sync_update_job,
             commands::sync_remove_job,
             commands::sync_run_job,
+            commands::sync_status,
             commands::sync_list_remote_dirs,
+            commands::logs_list,
+            commands::logs_clear,
             commands::zt_status,
             commands::zt_join,
             commands::zt_leave,

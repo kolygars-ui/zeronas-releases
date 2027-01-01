@@ -177,6 +177,8 @@ pub struct SyncJob {
     pub delete_enabled: bool,
     #[serde(default)]
     pub last_sync: i64,
+    #[serde(default)]
+    pub last_success: i64,
 }
 
 fn default_sync_mode() -> String {

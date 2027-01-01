@@ -2,7 +2,8 @@ use crate::android_bridge;
 use crate::config::{SyncJob, SyncSource};
 use crate::error::{AppError, AppResult};
 use crate::ftps_service::{join_rel, FtpClient, RemoteStat};
-use crate::state::AppState;
+use crate::process_log::LogEvent;
+use crate::state::{AppState, SyncActive};
 use crate::zt_proxy;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -152,6 +153,13 @@ enum SyncAction {
     DeleteRemote(String),
 }
 
+struct ProgressTracker<'a> {
+    state: &'a AppState,
+    job_id: &'a str,
+    label: &'a str,
+    started_at: i64,
+}
+
 fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -167,8 +175,32 @@ pub async fn run_job(
 ) -> AppResult<SyncSummary> {
     let _guard = state.inner.sync_lock.lock().await;
     let mode = SyncMode::parse(&job.mode);
+    let started_at = now_secs();
+    if let Ok(mut active) = state.inner.sync_active.lock() {
+        *active = Some(SyncActive {
+            job_id: job.id.clone(),
+            label: job.label.clone(),
+            phase: "starting".to_string(),
+            current: 0,
+            total: 0,
+            file: String::new(),
+            bytes: 0,
+            skipped: 0,
+            failed: 0,
+            message: None,
+            started_at,
+        });
+    }
+    let tracker = ProgressTracker {
+        state,
+        job_id: &job.id,
+        label: &job.label,
+        started_at,
+    };
     let result = match &job.source {
-        SyncSource::LocalPath(path) => run_local(app, state, path, job, channel).await,
+        SyncSource::LocalPath(path) => {
+            run_local(app, state, path, job, channel, &tracker).await
+        }
         SyncSource::AndroidTree(uri) => {
             if matches!(
                 mode,
@@ -178,10 +210,14 @@ pub async fn run_job(
                     "Синхронизация из NAS в локальную папку на Android пока не поддерживается",
                 ))
             } else {
-                run_android_tree(app, state, uri, job, channel).await
+                run_android_tree(app, state, uri, job, channel, &tracker).await
             }
         }
     };
+    let success = result
+        .as_ref()
+        .map(|summary| summary.failed == 0)
+        .unwrap_or(false);
     match &result {
         Ok(summary) => crate::integration::notify(
             app,
@@ -199,14 +235,66 @@ pub async fn run_job(
             &format!("{}: {error}", job.label),
         ),
     }
-    mark_job_run(state, &job.id);
+    if let Ok(mut active) = state.inner.sync_active.lock() {
+        *active = None;
+    }
+    mark_job_run(state, &job.id, success);
+    let source = match &job.source {
+        SyncSource::LocalPath(path) => path.clone(),
+        SyncSource::AndroidTree(uri) => format!("Android: {uri}"),
+    };
+    let destination = format!("/{}", job.remote_path.trim_matches('/'));
+    match &result {
+        Ok(summary) => {
+            let status = if summary.failed == 0 { "success" } else { "error" };
+            let description = format!(
+                "Загружено: {}, скачано: {}, удалено: {}, пропущено: {}, ошибок: {}, объём: {} байт",
+                summary.uploaded,
+                summary.downloaded,
+                summary.deleted,
+                summary.skipped,
+                summary.failed,
+                summary.bytes
+            );
+            state.inner.logs.record(
+                LogEvent::new(
+                    "sync",
+                    status,
+                    format!("Синхронизация: {}", job.label),
+                )
+                .description(description)
+                .source(source)
+                .destination(destination)
+                .bytes(summary.bytes)
+                .files(summary.uploaded + summary.downloaded + summary.deleted)
+                .error(summary.errors.join("; ")),
+            );
+        }
+        Err(error) => {
+            state.inner.logs.record(
+                LogEvent::new(
+                    "sync",
+                    "error",
+                    format!("Синхронизация: {}", job.label),
+                )
+                .description("Синхронизация не выполнена")
+                .source(source)
+                .destination(destination)
+                .error(error.to_string()),
+            );
+        }
+    }
     result
 }
 
-fn mark_job_run(state: &AppState, id: &str) {
+fn mark_job_run(state: &AppState, id: &str, success: bool) {
     let _ = state.update_config(|cfg| {
         if let Some(job) = cfg.sync_jobs.iter_mut().find(|job| job.id == id) {
-            job.last_sync = now_secs();
+            let now = now_secs();
+            job.last_sync = now;
+            if success {
+                job.last_success = now;
+            }
         }
     });
 }
@@ -328,6 +416,7 @@ pub async fn run_gallery(
                         failed: summary.failed,
                         message: Some("Файл уже существует — пропущен".to_string()),
                     },
+                    None,
                 );
                 crate::android_progress::update(
                     app,
@@ -389,6 +478,7 @@ pub async fn run_gallery(
                 failed: summary.failed,
                 message: summary.errors.last().cloned(),
             },
+            None,
         );
         crate::android_progress::update(
             app,
@@ -422,6 +512,7 @@ pub async fn run_gallery(
             failed: summary.failed,
             message: None,
         },
+        None,
     );
     Ok(summary)
 }
@@ -432,6 +523,7 @@ async fn run_local(
     local_path: &str,
     job: &SyncJob,
     channel: &Channel<SyncProgress>,
+    tracker: &ProgressTracker<'_>,
 ) -> AppResult<SyncSummary> {
     let root = PathBuf::from(local_path);
     if !root.is_dir() {
@@ -540,6 +632,7 @@ async fn run_local(
                 failed: summary.failed,
                 message: summary.errors.last().cloned(),
             },
+            Some(tracker),
         );
         crate::android_progress::update(
             app,
@@ -586,6 +679,7 @@ async fn run_local(
             failed: summary.failed,
             message: None,
         },
+        Some(tracker),
     );
     Ok(summary)
 }
@@ -834,6 +928,7 @@ async fn run_android_tree(
     tree_uri: &str,
     job: &SyncJob,
     channel: &Channel<SyncProgress>,
+    tracker: &ProgressTracker<'_>,
 ) -> AppResult<SyncSummary> {
     let cfg = state.config();
     let ftps = cfg.ftps.clone();
@@ -890,6 +985,7 @@ async fn run_android_tree(
                     failed: summary.failed,
                     message: None,
                 },
+                Some(tracker),
             );
             crate::android_progress::update(
                 app,
@@ -944,6 +1040,7 @@ async fn run_android_tree(
                 failed: summary.failed,
                 message: summary.errors.last().cloned(),
             },
+            Some(tracker),
         );
         crate::android_progress::update(
             app,
@@ -977,6 +1074,7 @@ async fn run_android_tree(
             failed: summary.failed,
             message: None,
         },
+        Some(tracker),
     );
     Ok(summary)
 }
@@ -1116,7 +1214,28 @@ fn month_folder(unix_seconds: i64) -> String {
     }
 }
 
-fn send_progress(channel: &Channel<SyncProgress>, progress: SyncProgress) {
+fn send_progress(
+    channel: &Channel<SyncProgress>,
+    progress: SyncProgress,
+    tracker: Option<&ProgressTracker<'_>>,
+) {
+    if let Some(tracker) = tracker {
+        if let Ok(mut active) = tracker.state.inner.sync_active.lock() {
+            *active = Some(SyncActive {
+                job_id: tracker.job_id.to_string(),
+                label: tracker.label.to_string(),
+                phase: progress.phase.clone(),
+                current: progress.current,
+                total: progress.total,
+                file: progress.file.clone(),
+                bytes: progress.bytes,
+                skipped: progress.skipped,
+                failed: progress.failed,
+                message: progress.message.clone(),
+                started_at: tracker.started_at,
+            });
+        }
+    }
     let _ = channel.send(progress);
 }
 
