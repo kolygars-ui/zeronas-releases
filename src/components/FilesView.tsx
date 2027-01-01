@@ -362,7 +362,7 @@ export default function FilesView({
   return (
     <div className="stack">
       <div className="card">
-        <div className="row">
+        <div className="row files-toolbar-row">
           <button
             className="btn"
             onClick={() => void load(parentOf(path))}
@@ -388,8 +388,28 @@ export default function FilesView({
             <option value="name-desc">Имя: Я–А</option>
           </select>
           <span className="spacer" />
-          <button className="btn" onClick={() => void createFolder()} disabled={actionBusy || loading}>
+          <button
+            className="btn"
+            onClick={() => void load(path)}
+            disabled={loading || actionBusy}
+          >
+            {loading ? "Загрузка…" : "Обновить"}
+          </button>
+        </div>
+        <div className="row files-toolbar-row">
+          <button
+            className="btn"
+            onClick={() => void createFolder()}
+            disabled={actionBusy || loading}
+          >
             Создать папку
+          </button>
+          <button
+            className="btn"
+            onClick={() => void downloadFolder()}
+            disabled={folderBusy || loading}
+          >
+            {folderBusy ? "Скачивание…" : "Скачать папку"}
           </button>
           <button
             className="btn"
@@ -397,8 +417,9 @@ export default function FilesView({
               setSelectMode((value) => !value);
               setSelected(new Set());
             }}
+            disabled={loading}
           >
-            {selectMode ? "Отменить выбор" : "Выбрать для удаления"}
+            {selectMode ? "Отменить выбор" : "Удаление"}
           </button>
           {selectMode && selected.size > 0 && (
             <button
@@ -409,10 +430,14 @@ export default function FilesView({
               Удалить выбранное ({selected.size})
             </button>
           )}
-          <button className="btn" onClick={() => void downloadFolder()} disabled={folderBusy || loading}>
-            {folderBusy ? "Скачивание…" : "Скачать папку"}
-          </button>
-          <button className="btn primary" onClick={() => void upload()} disabled={actionBusy || loading}>
+          <span className="spacer" />
+        </div>
+        <div className="row files-toolbar-row">
+          <button
+            className="btn primary"
+            onClick={() => void upload()}
+            disabled={actionBusy || loading}
+          >
             Загрузить файлы
           </button>
           <button
@@ -422,13 +447,7 @@ export default function FilesView({
           >
             Загрузить папку
           </button>
-          <button
-            className="btn"
-            onClick={() => void load(path)}
-            disabled={loading || actionBusy}
-          >
-            {loading ? "Загрузка…" : "Обновить"}
-          </button>
+          <span className="spacer" />
         </div>
         {folderProgress && (
           <div style={{ marginTop: 10 }}>
@@ -483,12 +502,41 @@ export default function FilesView({
         )}
         <div className="field" style={{ marginTop: 10 }}>
           <label>Текущая папка на NAS</label>
-          <input
-            value={`/${segments.join("/")}`}
-            readOnly
-            spellCheck={false}
-            className="mono path-display"
-          />
+          <div className="path-breadcrumbs mono" aria-label="Текущая папка на NAS">
+            <button
+              type="button"
+              className={`path-crumb ${segments.length === 0 ? "current" : ""}`}
+              onClick={() => {
+                if (path) void load("");
+              }}
+              disabled={loading || segments.length === 0}
+              aria-current={segments.length === 0 ? "page" : undefined}
+              title="Корень NAS"
+            >
+              /
+            </button>
+            {segments.map((segment, index) => {
+              const target = segments.slice(0, index + 1).join("/");
+              const isCurrent = index === segments.length - 1;
+              return (
+                <span className="path-crumb-item" key={target}>
+                  <span className="path-crumb-sep">/</span>
+                  <button
+                    type="button"
+                    className={`path-crumb ${isCurrent ? "current" : ""}`}
+                    onClick={() => {
+                      if (!isCurrent) void load(target);
+                    }}
+                    disabled={loading || isCurrent}
+                    aria-current={isCurrent ? "page" : undefined}
+                    title={isCurrent ? `Текущая папка: /${target}` : `Перейти в /${target}`}
+                  >
+                    {segment}
+                  </button>
+                </span>
+              );
+            })}
+          </div>
         </div>
       </div>
 
