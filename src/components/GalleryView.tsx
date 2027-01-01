@@ -227,6 +227,9 @@ export default function GalleryView({
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [galleryPickerOpen, setGalleryPickerOpen] = useState(false);
+  const uploadToken = useRef(0);
+  const downloadToken = useRef(0);
+  const syncToken = useRef(0);
 
   useEffect(() => {
     const root = remoteGalleryPath || "Gallery";
@@ -442,11 +445,22 @@ export default function GalleryView({
   };
 
   const uploadToGallery = async () => {
+    const token = ++uploadToken.current;
     setUploadBusy(true);
     setUploadProgress(null);
+    const onProgress = (progress: SyncProgress) => {
+      if (uploadToken.current !== token) return;
+      setUploadProgress(progress);
+    };
+    const finishProgress = () => {
+      if (uploadToken.current !== token) return;
+      uploadToken.current += 1;
+      setUploadProgress(null);
+    };
     try {
       await api.ensureGalleryFolder(nasPath);
-      const result = await api.uploadFiles(nasPath, setUploadProgress, true);
+      const result = await api.uploadFiles(nasPath, onProgress, true);
+      finishProgress();
       const summary = `Загружено: ${result.uploaded}, ошибок: ${result.failed}${
         result.errors.length ? `\n${result.errors.slice(0, 5).join("\n")}` : ""
       }`;
@@ -456,8 +470,8 @@ export default function GalleryView({
     } catch (cause) {
       toast.error(errorText(cause));
     } finally {
+      finishProgress();
       setUploadBusy(false);
-      setUploadProgress(null);
     }
   };
   const toggleNas = (path: string) => {
@@ -491,14 +505,21 @@ export default function GalleryView({
     }
   };
   const downloadCurrent = async () => {
+    const token = ++downloadToken.current;
     setDownloadBusy(true);
     setDownloadProgress(null);
+    const onProgress = (progress: SyncProgress) => {
+      if (downloadToken.current !== token) return;
+      setDownloadProgress(progress);
+    };
+    const finishProgress = () => {
+      if (downloadToken.current !== token) return;
+      downloadToken.current += 1;
+      setDownloadProgress(null);
+    };
     try {
-      const result = await api.downloadGallery(
-        nasPath,
-        downloadConflict,
-        setDownloadProgress,
-      );
+      const result = await api.downloadGallery(nasPath, downloadConflict, onProgress);
+      finishProgress();
       const summary = `Скачано: ${result.downloaded}, пропущено: ${result.skipped}, ошибок: ${result.failed}, ${formatBytes(result.bytes)} → ${result.destination}${
         result.errors.length
           ? `\n${result.errors.slice(0, 5).join("\n")}`
@@ -509,8 +530,8 @@ export default function GalleryView({
     } catch (cause) {
       toast.error(errorText(cause));
     } finally {
+      finishProgress();
       setDownloadBusy(false);
-      setDownloadProgress(null);
     }
   };
   const sync = async () => {
@@ -519,15 +540,26 @@ export default function GalleryView({
       toast.error("Выберите фотографии или папку для синхронизации");
       return;
     }
+    const token = ++syncToken.current;
     setBackupBusy(true);
     setProgress(null);
+    const onProgress = (progress: SyncProgress) => {
+      if (syncToken.current !== token) return;
+      setProgress(progress);
+    };
+    const finishProgress = () => {
+      if (syncToken.current !== token) return;
+      syncToken.current += 1;
+      setProgress(null);
+    };
     try {
       const result = await api.syncGallery(
         syncPath.trim() || remoteGalleryPath || "Gallery",
         chosen,
         conflictPolicy,
-        setProgress,
+        onProgress,
       );
+      finishProgress();
       const summary = `Загружено: ${result.uploaded}, пропущено: ${result.skipped}, ошибок: ${result.failed}, объём: ${formatBytes(result.bytes)}${
         result.errors.length
           ? `\n${result.errors.slice(0, 5).join("\n")}`
@@ -539,8 +571,8 @@ export default function GalleryView({
     } catch (cause) {
       toast.error(errorText(cause));
     } finally {
+      finishProgress();
       setBackupBusy(false);
-      setProgress(null);
     }
   };
 

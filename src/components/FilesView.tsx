@@ -82,6 +82,8 @@ export default function FilesView({
   const [singleDownloadPercent, setSingleDownloadPercent] = useState<number | null>(null);
   const [uploadProgress, setUploadProgress] = useState<SyncProgress | null>(null);
   const seenRefreshToken = useRef(refreshToken);
+  const uploadToken = useRef(0);
+  const downloadToken = useRef(0);
 
   const load = useCallback(async (nextPath: string) => {
     setLoading(true);
@@ -213,11 +215,16 @@ export default function FilesView({
   };
 
   const downloadFolder = async () => {
+    const token = ++downloadToken.current;
     setFolderBusy(true);
     setFolderProgress(null);
     setSingleDownloadPercent(null);
+    const onProgress = (progress: SyncProgress) => {
+      if (downloadToken.current !== token) return;
+      setFolderProgress(progress);
+    };
     try {
-      const result = await api.downloadGallery(path, "rename", setFolderProgress);
+      const result = await api.downloadGallery(path, "rename", onProgress);
       const summary = `Скачано: ${result.downloaded}, пропущено: ${result.skipped}, ошибок: ${result.failed}, ${formatBytes(result.bytes)} → ${result.destination}${
         result.errors.length
           ? `\n${result.errors.slice(0, 5).join("\n")}`
@@ -228,19 +235,33 @@ export default function FilesView({
     } catch (cause) {
       toast.error(errorText(cause));
     } finally {
-      setFolderBusy(false);
-      setFolderProgress(null);
-      setSingleDownloadPercent(null);
+      if (downloadToken.current === token) {
+        downloadToken.current += 1;
+        setFolderBusy(false);
+        setFolderProgress(null);
+        setSingleDownloadPercent(null);
+      }
     }
   };
   const upload = async (folder = false) => {
+    const token = ++uploadToken.current;
     setActionBusy(true);
     setUploadProgress(null);
     setSingleDownloadPercent(null);
+    const onProgress = (progress: SyncProgress) => {
+      if (uploadToken.current !== token) return;
+      setUploadProgress(progress);
+    };
+    const finishProgress = () => {
+      if (uploadToken.current !== token) return;
+      uploadToken.current += 1;
+      setUploadProgress(null);
+    };
     try {
       const result = folder
-        ? await api.uploadFolder(path, setUploadProgress)
-        : await api.uploadFiles(path, setUploadProgress);
+        ? await api.uploadFolder(path, onProgress)
+        : await api.uploadFiles(path, onProgress);
+      finishProgress();
       const summary = `Загружено: ${result.uploaded}, ошибок: ${result.failed}${
         result.errors.length ? `\n${result.errors.slice(0, 5).join("\n")}` : ""
       }`;
@@ -250,12 +271,13 @@ export default function FilesView({
     } catch (cause) {
       toast.error(errorText(cause));
     } finally {
+      finishProgress();
       setActionBusy(false);
-      setUploadProgress(null);
     }
   };
 
   const download = async (entry: FileEntry) => {
+    const token = ++downloadToken.current;
     setActionBusy(true);
     setSingleDownloadPercent(0);
     setFolderProgress({
@@ -269,6 +291,7 @@ export default function FilesView({
       message: null,
     });
     const handleProgress = (progress: SyncProgress) => {
+      if (downloadToken.current !== token) return;
       const total = entry.size || progress.total;
       const sent = progress.bytes || progress.current;
       if (total > 0) {
@@ -287,9 +310,12 @@ export default function FilesView({
     } catch (cause) {
       toast.error(errorText(cause));
     } finally {
-      setActionBusy(false);
-      setFolderProgress(null);
-      setSingleDownloadPercent(null);
+      if (downloadToken.current === token) {
+        downloadToken.current += 1;
+        setActionBusy(false);
+        setFolderProgress(null);
+        setSingleDownloadPercent(null);
+      }
     }
   };
 
