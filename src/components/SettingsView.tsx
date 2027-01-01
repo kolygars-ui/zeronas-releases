@@ -551,11 +551,13 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
               value={pathFontScale}
               onChange={(event) => setPathFontScale(Number(event.target.value))}
             >
-              {[70, 80, 90, 100, 110, 120, 130, 150, 170, 200].map((value) => (
-                <option key={value} value={value}>
-                  {value}%
-                </option>
-              ))}
+              {[50, 60, 70, 80, 90, 100, 120, 140, 160, 180, 200, 225, 250, 275, 300].map(
+                (value) => (
+                  <option key={value} value={value}>
+                    {value}%
+                  </option>
+                ),
+              )}
             </select>
           </div>
           <div className="field">

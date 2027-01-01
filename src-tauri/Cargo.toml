@@ -1,6 +1,6 @@
 [package]
 name = "zeronas"
-version = "0.0.9"
+version = "0.0.10"
 description = "ZeroTier + FTPS NAS client with gallery, media previews and folder sync"
 authors = ["kolygars-ui"]
 edition = "2021"

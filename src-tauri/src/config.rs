@@ -221,7 +221,9 @@ pub struct AppConfig {
     #[serde(default = "default_file_name_scale")]
     pub file_name_scale: u8,
     #[serde(default = "default_path_font_scale")]
-    pub path_font_scale: u8,
+    pub path_font_scale: u16,
+    #[serde(default)]
+    pub path_font_scale_v2: bool,
     #[serde(default = "default_file_view_mode")]
     pub file_view_mode: String,
     #[serde(default = "default_true")]
@@ -318,7 +320,7 @@ fn default_file_name_scale() -> u8 {
     100
 }
 
-fn default_path_font_scale() -> u8 {
+fn default_path_font_scale() -> u16 {
     100
 }
 
@@ -389,6 +391,7 @@ impl Default for AppConfig {
             gallery_columns: default_gallery_columns(),
             file_name_scale: default_file_name_scale(),
             path_font_scale: default_path_font_scale(),
+            path_font_scale_v2: true,
             file_view_mode: default_file_view_mode(),
             tree_show_files: true,
             tree_font_scale: default_tree_font_scale(),
@@ -457,6 +460,13 @@ impl AppConfig {
             .and_then(|bytes| serde_json::from_slice::<AppConfig>(&bytes).ok())
         {
             cfg.normalize_root_model();
+            // The path font scale was rebased in 0.0.10 (100% is now three
+            // times larger). Reset values saved with the old base once.
+            if !cfg.path_font_scale_v2 {
+                cfg.path_font_scale = default_path_font_scale();
+                cfg.path_font_scale_v2 = true;
+                let _ = cfg.save(dir);
+            }
             return cfg;
         }
         // First launch of ZeroNAS: import an existing ZeroSMB configuration
@@ -465,6 +475,8 @@ impl AppConfig {
         #[cfg(not(target_os = "android"))]
         if let Some((mut cfg, password)) = migrate_legacy_config(dir) {
             cfg.normalize_root_model();
+            cfg.path_font_scale = default_path_font_scale();
+            cfg.path_font_scale_v2 = true;
             if cfg.save(dir).is_ok() {
                 if let Some(password) = password {
                     let _ = save_password(dir, &cfg.ftps, &password);
