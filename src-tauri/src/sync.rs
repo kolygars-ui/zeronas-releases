@@ -257,11 +257,11 @@ pub async fn run_gallery(
     let app_cfg = state.config();
     let password = state.password()?;
     let (cfg, remote_path, _) = crate::commands::resolve_remote_path(&app_cfg, remote_path)?;
+    let remote_path = crate::commands::normalize_sync_remote_path(&remote_path);
     let effective =
         zt_proxy::effective_ftps_config(app, &cfg, &app_cfg.zerotier_network_id).await?;
     let client = state.inner.ftps.connect(&effective, &password).await?;
-    let base = cfg.normalized_base();
-    let remote_base = join_rel(&base, &remote_path);
+    let remote_base = remote_path.clone();
     state
         .inner
         .ftps
@@ -270,7 +270,7 @@ pub async fn run_gallery(
     let mut remote = state
         .inner
         .ftps
-        .list_tree(&client, &base, &remote_path)
+        .list_tree(&client, "", &remote_path)
         .await
         .unwrap_or_default();
 
@@ -440,19 +440,14 @@ async fn run_local(
         )));
     }
     let cfg = state.config();
-    let mut ftps = cfg.ftps.clone();
-    if !job.share.trim().is_empty() {
-        ftps.share = job.share.trim().to_string();
-        ftps.base_path.clear();
-    }
-    let remote_path =
-        crate::commands::normalize_sync_remote_path(&ftps.share, &job.remote_path);
+    let ftps = cfg.ftps.clone();
+    let remote_path = crate::commands::normalize_sync_remote_path(&job.remote_path);
     let password = state.password()?;
     let effective =
         zt_proxy::effective_ftps_config(app, &ftps, &cfg.zerotier_network_id).await?;
     let client = state.inner.ftps.connect(&effective, &password).await?;
-    let base = ftps.normalized_base();
-    let remote_base = join_rel(&base, &remote_path);
+    let base = String::new();
+    let remote_base = remote_path.clone();
     let remote = load_remote_map(state, &client, &base, &remote_path).await?;
     let files = collect_local_files(root.clone()).await?;
     let local: HashMap<String, LocalFile> = files
@@ -841,19 +836,14 @@ async fn run_android_tree(
     channel: &Channel<SyncProgress>,
 ) -> AppResult<SyncSummary> {
     let cfg = state.config();
-    let mut ftps = cfg.ftps.clone();
-    if !job.share.trim().is_empty() {
-        ftps.share = job.share.trim().to_string();
-        ftps.base_path.clear();
-    }
-    let remote_path =
-        crate::commands::normalize_sync_remote_path(&ftps.share, &job.remote_path);
+    let ftps = cfg.ftps.clone();
+    let remote_path = crate::commands::normalize_sync_remote_path(&job.remote_path);
     let password = state.password()?;
     let effective =
         zt_proxy::effective_ftps_config(app, &ftps, &cfg.zerotier_network_id).await?;
     let client = state.inner.ftps.connect(&effective, &password).await?;
-    let base = ftps.normalized_base();
-    let remote_base = join_rel(&base, &remote_path);
+    let base = String::new();
+    let remote_base = remote_path.clone();
     let mut remote = state
         .inner
         .ftps

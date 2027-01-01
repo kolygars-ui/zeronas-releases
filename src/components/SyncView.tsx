@@ -7,6 +7,7 @@ import type {
   SyncProgress,
   SyncSummary,
 } from "../types";
+import FolderPickerDialog from "./FolderPickerDialog";
 
 interface Props {
   android: boolean;
@@ -54,11 +55,7 @@ function runLabel(job: SyncJob): string {
 export default function SyncView({ android, config, onConfigChange }: Props) {
   const [label, setLabel] = useState("");
   const [remote, setRemote] = useState("");
-  const [syncShare, setSyncShare] = useState(
-    config.ftps.share || config.browseShare || "",
-  );
-  const [shares, setShares] = useState<string[]>([]);
-  const [sharesLoading, setSharesLoading] = useState(false);
+  const [remotePickerOpen, setRemotePickerOpen] = useState(false);
   const [localPath, setLocalPath] = useState("");
   const [treeUri, setTreeUri] = useState(config.androidTreeUri ?? "");
   const [treeName, setTreeName] = useState("");
@@ -66,8 +63,6 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
   const [intervalMinutes, setIntervalMinutes] = useState(15);
   const [deleteEnabled, setDeleteEnabled] = useState(false);
   const [editingId, setEditingId] = useState("");
-  const [remoteDirs, setRemoteDirs] = useState<string[]>([]);
-  const [dirsLoading, setDirsLoading] = useState(false);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,44 +74,10 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
     setTreeUri(config.androidTreeUri ?? "");
   }, [config.androidTreeUri]);
 
-  const loadShares = async () => {
-    setSharesLoading(true);
-    try {
-      const list = await api.listShares();
-      setShares(list.map((entry) => entry.name));
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setSharesLoading(false);
-    }
-  };
-
-  const loadRemoteDirs = async (share = syncShare) => {
-    if (!share.trim()) {
-      setRemoteDirs([]);
-      return;
-    }
-    setDirsLoading(true);
-    try {
-      setRemoteDirs(await api.syncListRemoteDirs(share));
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setDirsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void loadShares();
-    if (syncShare.trim()) void loadRemoteDirs(syncShare);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const resetForm = () => {
     setEditingId("");
     setLabel("");
     setRemote("");
-    setSyncShare(config.ftps.share || config.browseShare || "");
     setLocalPath("");
     setTreeUri(config.androidTreeUri ?? "");
     setTreeName("");
@@ -153,13 +114,39 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
     }
   };
 
+  const createRemoteFolder = async () => {
+    setError("");
+    setInfo("");
+    const name = window.prompt(
+      "Имя новой папки на NAS (можно указать вложенный путь через /)",
+    );
+    if (!name?.trim()) return;
+    const clean = name
+      .trim()
+      .replace(/\\/g, "/")
+      .replace(/^\/+|\/+$/g, "");
+    if (!clean) return;
+    const base = remote
+      .trim()
+      .replace(/\\/g, "/")
+      .replace(/^\/+|\/+$/g, "");
+    const target = [base, clean].filter(Boolean).join("/");
+    setBusy(true);
+    try {
+      await api.createFolder(target);
+      setRemote(target);
+      setInfo(`Папка создана на NAS: /${target}`);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const edit = (job: SyncJob) => {
     setEditingId(job.id);
     setLabel(job.label);
-    const share = job.share || config.ftps.share || config.browseShare || "";
-    setSyncShare(share);
     setRemote(job.remotePath);
-    void loadRemoteDirs(share);
     setMode(job.mode);
     setIntervalMinutes(job.intervalMinutes);
     setDeleteEnabled(job.deleteEnabled);
@@ -197,7 +184,6 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
         label: label.trim() || undefined,
         localPath: android ? undefined : localPath,
         androidTreeUri: android ? treeUri : undefined,
-        share: syncShare.trim() || undefined,
         remotePath: effectiveRemote,
         mode,
         intervalMinutes,
@@ -230,7 +216,6 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
           localPath: job.source.kind === "localPath" ? job.source.value : undefined,
           androidTreeUri:
             job.source.kind === "androidTree" ? job.source.value : undefined,
-          share: job.share,
           remotePath: job.remotePath,
           mode: job.mode,
           intervalMinutes: job.intervalMinutes,
@@ -293,105 +278,77 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
             placeholder="Например, Фото с телефона"
           />
         </div>
-        <div className="field" style={{ marginTop: 12 }}>
-          <label>Share</label>
-          <div className="row">
-            <select
-              value={syncShare}
-              onChange={(event) => {
-                const next = event.target.value;
-                setSyncShare(next);
-                setRemote("");
-                void loadRemoteDirs(next);
-              }}
-              style={{ flex: 1, minWidth: 0 }}
-            >
-              <option value="">Выберите папку верхнего уровня (Share)…</option>
-              {shares.map((share) => (
-                <option key={share} value={share}>
-                  {share}
-                </option>
-              ))}
-              {syncShare && !shares.some((share) => share === syncShare) && (
-                <option value={syncShare}>{syncShare}</option>
-              )}
-            </select>
-            <button
-              className="btn ghost"
-              onClick={() => void loadShares()}
-              disabled={sharesLoading}
-            >
-              {sharesLoading ? "…" : "Обновить"}
-            </button>
+        <div className="sync-zone sync-zone-remote">
+          <div className="sync-zone-head">
+            <span className="sync-badge sync-badge-remote">СЕТЕВАЯ ПАПКА · NAS</span>
+            <span className="hint">Полный путь от корня FTPS-сервера</span>
           </div>
-          <span className="hint">
-            В списке ниже показываются папки верхнего уровня выбранного Share. Вложенный
-            путь можно ввести вручную. Если оставить путь пустым, будет создана папка
-            с именем исходной папки, а вложенные папки сохранятся.
-          </span>
-        </div>
-        <div className="field" style={{ marginTop: 12 }}>
-          <label>Папка на NAS</label>
-          <input
-            value={remote}
-            onChange={(event) => setRemote(event.target.value)}
-            placeholder="Backup/Phone"
-            spellCheck={false}
-          />
-          <div className="row" style={{ marginTop: 6 }}>
-            <select
-              value={remoteDirs.includes(remote) ? remote : ""}
-              onChange={(event) => {
-                if (event.target.value !== "") setRemote(event.target.value);
-              }}
-              style={{ flex: 1, minWidth: 0 }}
-            >
-              <option value="">Выбрать папку на NAS…</option>
-              {remoteDirs.map((dir) => (
-                <option key={dir} value={dir}>
-                  {dir}
-                </option>
-              ))}
-            </select>
-            <button
-              className="btn ghost"
-              onClick={() => void loadRemoteDirs()}
-              disabled={dirsLoading}
-            >
-              {dirsLoading ? "…" : "Обновить"}
-            </button>
-          </div>
-          <span className="hint">
-            Можно выбрать папку из списка или ввести путь вручную.
-          </span>
-        </div>
-        <div className="field" style={{ marginTop: 12 }}>
-          <label>Локальная папка</label>
-          {android ? (
+          <div className="field" style={{ marginTop: 8 }}>
+            <label>Папка назначения на NAS</label>
             <div className="row">
               <input
-                value={treeName || treeUri}
-                readOnly
-                placeholder="Папка Android не выбрана"
+                value={remote}
+                onChange={(event) => setRemote(event.target.value)}
+                placeholder="Backup/Phone"
                 spellCheck={false}
               />
-              <button className="btn" onClick={() => void pickAndroid()}>
-                Выбрать
+              <button className="btn" onClick={() => setRemotePickerOpen(true)}>
+                Выбрать папку
+              </button>
+              <button
+                className="btn"
+                onClick={() => void createRemoteFolder()}
+                disabled={busy}
+              >
+                Создать папку
               </button>
             </div>
-          ) : (
-            <div className="row">
-              <input
-                value={localPath}
-                onChange={(event) => setLocalPath(event.target.value)}
-                placeholder="C:\Users\Имя\Documents\ZeroNAS"
-                spellCheck={false}
-              />
-              <button className="btn" onClick={() => void pickLocal()}>
-                Выбрать
-              </button>
-            </div>
-          )}
+            <span className="hint">
+              Можно выбрать папку в проводнике или создать новую прямо здесь, не выходя из
+              синхронизации. Если оставить путь пустым, будет создана папка с именем исходной
+              папки.
+            </span>
+          </div>
+        </div>
+        <div className="sync-contents-note">
+          СОХРАНЯЕТСЯ СОДЕРЖИМОЕ ВЫБРАННОЙ ПАПКИ, А НЕ САМА ПАПКА С ФАЙЛАМИ.
+          <span>Вложенные папки и файлы сохраняют свою структуру.</span>
+        </div>
+        <div className="sync-zone sync-zone-local">
+          <div className="sync-zone-head">
+            <span className="sync-badge sync-badge-local">ЛОКАЛЬНАЯ ПАПКА</span>
+            <span className="hint">
+              {android ? "Хранилище Android" : "Этот компьютер"}
+            </span>
+          </div>
+          <div className="field" style={{ marginTop: 8 }}>
+            <label>Локальная папка</label>
+            {android ? (
+              <div className="row">
+                <input
+                  value={treeName || treeUri}
+                  readOnly
+                  placeholder="Папка Android не выбрана"
+                  spellCheck={false}
+                />
+                <button className="btn" onClick={() => void pickAndroid()}>
+                  Выбрать
+                </button>
+              </div>
+            ) : (
+              <div className="row">
+                <input
+                  value={localPath}
+                  onChange={(event) => setLocalPath(event.target.value)}
+                  placeholder="C:\Users\Имя\Documents\ZeroNAS"
+                  spellCheck={false}
+                />
+                <button className="btn" onClick={() => void pickLocal()}>
+                  Выбрать
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         <div className="field" style={{ marginTop: 12 }}>
           <label>Режим синхронизации</label>
@@ -444,9 +401,6 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
             </button>
           )}
           <span className="spacer" />
-          {remoteDirs.length === 0 && !dirsLoading && (
-            <span className="hint">Список папок NAS пуст или недоступен</span>
-          )}
         </div>
         {error && <div className="error" style={{ marginTop: 12 }}>{error}</div>}
         {info && <div className="success" style={{ marginTop: 12 }}>{info}</div>}
@@ -464,8 +418,8 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
                 {job.source.kind === "androidTree" ? "AND" : "PC"}
               </span>
               <strong>{job.label}</strong>
-              <span className="chip mono">
-                {job.share ? `${job.share}/${job.remotePath}` : job.remotePath}
+              <span className="chip mono sync-job-remote" title="Папка на NAS">
+                NAS: /{job.remotePath}
               </span>
               <button
                 className="btn"
@@ -489,8 +443,8 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
                 Удалить
               </button>
             </div>
-            <div className="hint mono" style={{ marginTop: 6 }}>
-              {describeLocal(job)}
+            <div className="hint mono sync-job-local" style={{ marginTop: 6 }}>
+              LOCAL: {describeLocal(job)}
             </div>
             <div className="row small muted" style={{ marginTop: 6 }}>
               <span>{modeLabel(job.mode)}</span>
@@ -543,6 +497,19 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
           </div>
         )}
       </div>
+      <FolderPickerDialog
+        open={remotePickerOpen}
+        title="Папка назначения на NAS"
+        description="Выберите папку от корня FTPS-сервера для синхронизации. Можно создать новую папку."
+        confirmLabel="Выбрать эту папку"
+        allowCreate
+        initialPath={remote}
+        onCancel={() => setRemotePickerOpen(false)}
+        onSelect={(path) => {
+          setRemote(path);
+          setRemotePickerOpen(false);
+        }}
+      />
     </div>
   );
 }

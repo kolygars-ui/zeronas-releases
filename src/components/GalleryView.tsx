@@ -11,11 +11,13 @@ import type {
   DownloadResult,
   FileEntry,
   GalleryItem,
+  PublicConfig,
   SyncProgress,
   SyncSummary,
   ViewerItem,
 } from "../types";
 import ConfirmDialog from "./ConfirmDialog";
+import FolderPickerDialog from "./FolderPickerDialog";
 
 type SortMode = "date-desc" | "date-asc" | "name-asc" | "name-desc";
 
@@ -28,6 +30,7 @@ interface Props {
   onPathChange: (path: string, canGoBack: boolean) => void;
   onOpenViewer: (item: ViewerItem, items?: ViewerItem[], index?: number) => void;
   refreshToken: number;
+  onConfigChange: (config: PublicConfig) => void;
 }
 
 function PhoneCard({
@@ -196,6 +199,7 @@ export default function GalleryView({
   onPathChange,
   onOpenViewer,
   refreshToken,
+  onConfigChange,
 }: Props) {
   const [mode, setMode] = useState<"nas" | "phone">("nas");
   const [rootPath, setRootPath] = useState(remoteGalleryPath || "Gallery");
@@ -225,6 +229,7 @@ export default function GalleryView({
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [itemNote, setItemNote] = useState("");
+  const [galleryPickerOpen, setGalleryPickerOpen] = useState(false);
 
   useEffect(() => {
     const root = remoteGalleryPath || "Gallery";
@@ -665,13 +670,18 @@ export default function GalleryView({
       {mode === "phone" && (
         <div className="card">
           <div className="field">
-            <label>Куда сохранять на NAS</label>
-            <input
-              value={syncPath}
-              onChange={(event) => setSyncPath(event.target.value)}
-              placeholder="Пользователь/Галерея"
-              spellCheck={false}
-            />
+            <label>Куда сохранять на NAS (полный путь от корня сервера)</label>
+            <div className="row">
+              <input
+                value={syncPath}
+                onChange={(event) => setSyncPath(event.target.value)}
+                placeholder="Например, Save/Галерея"
+                spellCheck={false}
+              />
+              <button className="btn" onClick={() => setGalleryPickerOpen(true)}>
+                Выбрать папку
+              </button>
+            </div>
           </div>
           <div className="row" style={{ marginTop: 12 }}>
             <button
@@ -958,6 +968,32 @@ export default function GalleryView({
         onConfirm={() => {
           setConfirmDelete(false);
           void deleteSelected();
+        }}
+      />
+      <FolderPickerDialog
+        open={galleryPickerOpen}
+        title="Куда сохранять галерею на NAS"
+        description="Выберите папку от корня FTPS-сервера. Можно создать новую папку."
+        confirmLabel="Выбрать для галереи"
+        allowCreate
+        initialPath={syncPath}
+        onCancel={() => setGalleryPickerOpen(false)}
+        onSelect={(path) => {
+          setGalleryPickerOpen(false);
+          void (async () => {
+            setError("");
+            try {
+              const next = await api.setGalleryPath(path);
+              onConfigChange(next);
+              setSyncPath(path);
+              setRootPath(path);
+              setNasPath(path);
+              setPathInput(path);
+              setItemNote(`Папка галереи выбрана: /${path}`);
+            } catch (cause) {
+              setError(errorText(cause));
+            }
+          })();
         }}
       />
     </div>

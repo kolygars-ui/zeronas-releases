@@ -58,8 +58,8 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
   } | null>(null);
   const [certBusy, setCertBusy] = useState(false);
   const [password, setPassword] = useState("");
-  const [galleryShare, setGalleryShare] = useState(config.galleryShare);
   const [galleryPath, setGalleryPath] = useState(config.remoteGalleryPath);
+  const [galleryPickerOpen, setGalleryPickerOpen] = useState(false);
   const [galleryEnabled, setGalleryEnabled] = useState(config.galleryEnabled);
   const [galleryColumns, setGalleryColumns] = useState(config.galleryColumns);
   const [downloadDir, setDownloadDir] = useState(config.downloadDir);
@@ -138,7 +138,6 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
   useEffect(() => {
     setFtps(config.ftps);
     setStableMode(config.stableMode);
-    setGalleryShare(config.galleryShare);
     setGalleryPath(config.remoteGalleryPath);
     setGalleryEnabled(config.galleryEnabled);
     setGalleryColumns(config.galleryColumns);
@@ -204,7 +203,6 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
         ftps,
         stableMode,
         password: password.trim() || undefined,
-        galleryShare: galleryShare.trim(),
         remoteGalleryPath: galleryPath.trim(),
         galleryEnabled,
         galleryColumns,
@@ -1504,6 +1502,10 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
             используйте IP.
           </div>
         )}
+        <div className="hint" style={{ marginTop: 8 }}>
+          Файлы, дерево и галерея открываются от корня FTPS-сервера — сразу видны все
+          начальные папки.
+        </div>
         <div style={{ marginTop: 12 }}>
           <Toggle
             checked={stableMode}
@@ -1575,37 +1577,22 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
               autoComplete="new-password"
             />
           </div>
-          <div className="field">
-            <label>Базовая папка</label>
-            <input
-              value={ftps.basePath}
-              onChange={(e) => updateFtps("basePath", e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>Папка верхнего уровня для галереи</label>
-            <input
-              value={galleryShare}
-              onChange={(e) => setGalleryShare(e.target.value)}
-              placeholder={ftps.share || "Например, Save"}
-              spellCheck={false}
-            />
+          <div className="field" style={{ gridColumn: "1 / -1" }}>
+            <label>Папка галереи на NAS (полный путь от корня сервера)</label>
+            <div className="row">
+              <input
+                value={galleryPath}
+                onChange={(e) => setGalleryPath(e.target.value)}
+                placeholder="Например, Save/Галерея"
+                spellCheck={false}
+              />
+              <button className="btn" onClick={() => setGalleryPickerOpen(true)}>
+                Выбрать папку
+              </button>
+            </div>
             <span className="hint">
-              Пусто — использовать основную папку Share. Укажите папку верхнего уровня,
-              чтобы все фото и резервные копии хранились в ней.
-            </span>
-          </div>
-          <div className="field">
-            <label>Папка галереи на NAS</label>
-            <input
-              value={galleryPath}
-              onChange={(e) => setGalleryPath(e.target.value)}
-              placeholder={`${ftps.username || "Пользователь"}/Галерея`}
-              spellCheck={false}
-            />
-            <span className="hint">
-              Путь внутри выбранной папки верхнего уровня. Внутри сохраняются папки
-              альбомов телефона.
+              Выберите папку в проводнике по FTP или создайте новую. Внутри сохраняются
+              папки альбомов телефона; путь указывается от корня сервера.
             </span>
           </div>
         </div>
@@ -1741,6 +1728,8 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
       <FolderPickerDialog
         open={aiDenyPickerOpen}
         title="Запретить папку для ИИ"
+        description="Выберите папку на NAS, которую нужно запретить для ИИ-агентов."
+        confirmLabel="Запретить эту папку"
         onCancel={() => setAiDenyPickerOpen(false)}
         onSelect={(path) => {
           setAiDenyPaths((current) =>
@@ -1752,10 +1741,27 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
       <FolderPickerDialog
         open={diagnosticsPickerOpen}
         title="Папка для файла ошибок"
+        description="Выберите папку на NAS для отправки файла ошибок."
+        confirmLabel="Выбрать эту папку"
+        allowCreate
+        initialPath={diagnosticsPath}
         onCancel={() => setDiagnosticsPickerOpen(false)}
         onSelect={(path) => {
           setDiagnosticsPath(path);
           setDiagnosticsPickerOpen(false);
+        }}
+      />
+      <FolderPickerDialog
+        open={galleryPickerOpen}
+        title="Папка галереи на NAS"
+        description="Выберите папку от корня FTPS-сервера, куда сохранять фото и видео. Можно создать новую папку."
+        confirmLabel="Выбрать для галереи"
+        allowCreate
+        initialPath={galleryPath}
+        onCancel={() => setGalleryPickerOpen(false)}
+        onSelect={(path) => {
+          setGalleryPath(path);
+          setGalleryPickerOpen(false);
         }}
       />
       <ConfirmDialog

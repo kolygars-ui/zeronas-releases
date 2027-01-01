@@ -5,12 +5,9 @@ import type { FileEntry } from "../types";
 interface Props {
   currentPath: string;
   refreshToken: number;
-  share: string;
   showFiles: boolean;
   onOpen: (path: string) => void;
   onOpenFile: (entry: FileEntry) => void;
-  onSelectShare: (share: string) => void;
-  onClearShare: () => void;
   onClose: () => void;
 }
 
@@ -40,7 +37,6 @@ function TreeNode({
   showFiles,
   onOpen,
   onOpenFile,
-  onSelectShare,
 }: {
   entry: FileEntry;
   depth: number;
@@ -49,7 +45,6 @@ function TreeNode({
   showFiles: boolean;
   onOpen: (path: string) => void;
   onOpenFile: (entry: FileEntry) => void;
-  onSelectShare: (share: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -100,7 +95,7 @@ function TreeNode({
         className={`tree-node ${currentPath === entry.path ? "active" : ""}`}
         style={{ paddingLeft: 8 + depth * 14 }}
       >
-        {entry.isDir && !entry.isShare ? (
+        {entry.isDir ? (
           <button className="tree-caret" onClick={() => void toggle()}>
             {expanded ? "▾" : "▸"}
           </button>
@@ -110,9 +105,7 @@ function TreeNode({
         <button
           className={`tree-label ${entry.isDir ? "tree-folder-label" : "tree-file-label"}`}
           onClick={() => {
-            if (entry.isShare) {
-              onSelectShare(entry.name);
-            } else if (entry.isDir) {
+            if (entry.isDir) {
               onOpen(entry.path);
               if (!expanded) void toggle();
             } else {
@@ -143,7 +136,6 @@ function TreeNode({
             showFiles={showFiles}
             onOpen={onOpen}
             onOpenFile={onOpenFile}
-            onSelectShare={onSelectShare}
           />
         ))}
     </div>
@@ -153,12 +145,9 @@ function TreeNode({
 export default function FolderTree({
   currentPath,
   refreshToken,
-  share,
   showFiles,
   onOpen,
   onOpenFile,
-  onSelectShare,
-  onClearShare,
   onClose,
 }: Props) {
   const [entries, setEntries] = useState<FileEntry[]>([]);
@@ -172,11 +161,8 @@ export default function FolderTree({
       const list = await api.ftpsList("");
       setEntries(sortEntries(showFiles ? list : list.filter((item) => item.isDir)));
     } catch (cause) {
-      if (share) {
-        setError(errorText(cause));
-      } else {
-        setEntries([]);
-      }
+      setEntries([]);
+      setError(errorText(cause));
     } finally {
       setLoading(false);
     }
@@ -185,7 +171,7 @@ export default function FolderTree({
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshToken, showFiles, share]);
+  }, [refreshToken, showFiles]);
 
   return (
     <aside className="tree-panel">
@@ -199,15 +185,6 @@ export default function FolderTree({
         >
           {loading ? "…" : "⟳"}
         </button>
-        {share && (
-          <button
-            className="btn ghost small"
-            onClick={onClearShare}
-            title="Все шеры"
-          >
-            ⌂
-          </button>
-        )}
         <button
           className="btn ghost small"
           onClick={onClose}
@@ -228,7 +205,6 @@ export default function FolderTree({
             showFiles={showFiles}
             onOpen={onOpen}
             onOpenFile={onOpenFile}
-            onSelectShare={onSelectShare}
           />
         ))}
       </div>

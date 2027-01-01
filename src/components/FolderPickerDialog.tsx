@@ -1,34 +1,70 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../api";
 import type { FileEntry } from "../types";
 
 interface Props {
   open: boolean;
   title: string;
+  description?: string;
+  confirmLabel?: string;
+  allowCreate?: boolean;
+  initialPath?: string;
+  listPath?: (path: string) => Promise<FileEntry[]>;
   onSelect: (path: string) => void;
   onCancel: () => void;
 }
 
-export default function FolderPickerDialog({ open, title, onSelect, onCancel }: Props) {
+function cleanPath(value: string): string {
+  return value
+    .replace(/\\/g, "/")
+    .split("/")
+    .map((part) => part.trim())
+    .filter((part) => part && part !== "." && part !== "..")
+    .join("/");
+}
+
+export default function FolderPickerDialog({
+  open,
+  title,
+  description = "Выберите папку на NAS.",
+  confirmLabel = "Выбрать эту папку",
+  allowCreate = false,
+  initialPath = "",
+  listPath,
+  onSelect,
+  onCancel,
+}: Props) {
   const [path, setPath] = useState("");
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
   const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const listPathRef = useRef<(path: string) => Promise<FileEntry[]>>(
+    listPath ?? api.ftpsList,
+  );
+
+  useEffect(() => {
+    listPathRef.current = listPath ?? api.ftpsList;
+  }, [listPath]);
 
   useEffect(() => {
     if (!open) return;
-    setPath("");
+    setPath(cleanPath(initialPath));
     setEntries([]);
     setError("");
-  }, [open]);
+    setNote("");
+    setReloadToken(0);
+  }, [open, initialPath]);
 
   useEffect(() => {
     if (!open) return;
     let disposed = false;
     setLoading(true);
     setError("");
-    void api
-      .ftpsList(path)
+    void listPathRef
+      .current(path)
       .then((list) => {
         if (disposed) return;
         setEntries(
@@ -46,7 +82,7 @@ export default function FolderPickerDialog({ open, title, onSelect, onCancel }: 
     return () => {
       disposed = true;
     };
-  }, [open, path]);
+  }, [open, path, reloadToken]);
 
   if (!open) return null;
 
@@ -54,22 +90,56 @@ export default function FolderPickerDialog({ open, title, onSelect, onCancel }: 
     ? path.slice(0, path.lastIndexOf("/"))
     : "";
 
+  const createFolder = async () => {
+    const name = window.prompt("Имя новой папки на NAS");
+    if (!name?.trim()) return;
+    const cleaned = cleanPath(name);
+    if (!cleaned) return;
+    const target = cleanPath([path, cleaned].filter(Boolean).join("/"));
+    setCreating(true);
+    setError("");
+    setNote("");
+    try {
+      await api.createFolder(target);
+      setNote(`Папка создана: /${target}`);
+      setPath(target);
+      setReloadToken((value) => value + 1);
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setCreating(false);
+    }
+  };
+
   return (
     <div
       className="confirm-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onCancel();
+        if (event.target === event.currentTarget && !creating) onCancel();
       }}
     >
       <div className="confirm-card folder-pick-card" role="dialog" aria-modal="true">
         <h3>{title}</h3>
-        <p>Выберите папку на NAS, которую нужно запретить для ИИ-агентов.</p>
+        <p>{description}</p>
         <div className="row">
           <button className="btn" onClick={() => setPath(parent)} disabled={!path}>
             Вверх
           </button>
-          <span className="folder-pick-path mono">/{path || ""}</span>
+          <button className="btn" onClick={() => setPath("")} disabled={!path}>
+            В корень
+          </button>
+          <span className="folder-pick-path mono">/{path}</span>
+          {allowCreate && (
+            <button
+              className="btn"
+              onClick={() => void createFolder()}
+              disabled={loading || creating}
+            >
+              {creating ? "Создание…" : "Создать папку"}
+            </button>
+          )}
         </div>
+        {note && <div className="success" style={{ marginTop: 8 }}>{note}</div>}
         <div className="folder-pick-list">
           {loading && <div className="empty">Загрузка…</div>}
           {!loading && error && <div className="error">{error}</div>}
@@ -90,15 +160,15 @@ export default function FolderPickerDialog({ open, title, onSelect, onCancel }: 
             ))}
         </div>
         <div className="row end" style={{ marginTop: 14 }}>
-          <button className="btn" onClick={onCancel}>
+          <button className="btn" onClick={onCancel} disabled={creating}>
             Отмена
           </button>
           <button
             className="btn primary"
             onClick={() => onSelect(path)}
-            disabled={!path || loading}
+            disabled={!path || loading || creating}
           >
-            Запретить эту папку
+            {confirmLabel}
           </button>
         </div>
       </div>

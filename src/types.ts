@@ -2,12 +2,10 @@ export type FtpsTlsMode = "auto" | "explicit" | "implicit";
 
 export interface FtpsConfig {
   host: string;
-  share: string;
   port: number;
   tlsMode: FtpsTlsMode | string;
   domain: string;
   username: string;
-  basePath: string;
 }
 
 export interface CertificateInfo {
@@ -34,7 +32,6 @@ export interface SyncJob {
   id: string;
   label: string;
   source: SyncSource;
-  share: string;
   remotePath: string;
   mode: SyncMode;
   intervalMinutes: number;
@@ -50,12 +47,10 @@ export interface PublicConfig {
   zerotierNetworkId: string;
   connectionMode: ConnectionMode;
   zerotierMode: ZerotierMode;
-  browseShare: string;
   stableMode: boolean;
   ftps: FtpsConfig;
   trustedCertificates: CertificateInfo[];
   syncJobs: SyncJob[];
-  galleryShare: string;
   remoteGalleryPath: string;
   suggestedGalleryPath: string;
   galleryEnabled: boolean;
@@ -127,7 +122,6 @@ export interface SettingsInput {
   ftps: FtpsConfig;
   stableMode?: boolean;
   password?: string;
-  galleryShare?: string;
   remoteGalleryPath?: string;
   galleryEnabled?: boolean;
   galleryColumns?: number;

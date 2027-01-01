@@ -65,6 +65,24 @@ export const api = {
       connectionMode,
       zerotierMode,
     }),
+  ftpsListDraft: (
+    ftps: FtpsConfig,
+    password: string,
+    path: string,
+    zerotierNetworkId?: string,
+    connectionMode?: ConnectionMode,
+    zerotierMode?: ZerotierMode,
+  ) =>
+    invoke<FileEntry[]>("ftps_list_draft", {
+      ftps,
+      password,
+      path,
+      zerotierNetworkId,
+      connectionMode,
+      zerotierMode,
+    }),
+  setGalleryPath: (path: string) =>
+    invoke<PublicConfig>("set_gallery_path", { path }),
   trustFtpsCertificate: (certificate: CertificateInfo) =>
     invoke<PublicConfig>("trust_ftps_certificate", { certificate }),
   forgetFtpsCertificates: () => invoke<PublicConfig>("forget_ftps_certificates"),
@@ -181,7 +199,6 @@ export const api = {
     label?: string;
     localPath?: string;
     androidTreeUri?: string;
-    share?: string;
     remotePath: string;
     mode: SyncMode;
     intervalMinutes: number;
@@ -192,7 +209,6 @@ export const api = {
     label?: string;
     localPath?: string;
     androidTreeUri?: string;
-    share?: string;
     remotePath: string;
     mode: SyncMode;
     intervalMinutes: number;

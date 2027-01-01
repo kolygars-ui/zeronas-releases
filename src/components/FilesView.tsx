@@ -13,9 +13,6 @@ interface Props {
   android: boolean;
   viewMode: "list" | "details";
   onPathChange: (path: string) => void;
-  share: string;
-  onSelectShare: (share: string) => void;
-  onClearShare: () => void;
   onExternalEdit: (session: ExternalEditSession) => void;
   externalDocuments: boolean;
 }
@@ -62,9 +59,6 @@ export default function FilesView({
   android,
   viewMode,
   onPathChange,
-  share,
-  onSelectShare,
-  onClearShare,
   onExternalEdit,
   externalDocuments,
 }: Props) {
@@ -100,7 +94,7 @@ export default function FilesView({
     } finally {
       setLoading(false);
     }
-  }, [share]);
+  }, []);
 
   useEffect(() => {
     void load("");
@@ -146,10 +140,6 @@ export default function FilesView({
   const segments = path.split("/").filter(Boolean);
 
   const openEntry = (entry: FileEntry) => {
-    if (entry.isShare) {
-      onSelectShare(entry.name);
-      return;
-    }
     if (selectMode) {
       setSelected((current) => {
         const next = new Set(current);
@@ -410,11 +400,6 @@ export default function FilesView({
           >
             Загрузить папку
           </button>
-          {share && (
-            <button className="btn" onClick={onClearShare} disabled={actionBusy || loading}>
-              Все шеры
-            </button>
-          )}
           <button
             className="btn"
             onClick={() => void load(path)}
@@ -484,7 +469,7 @@ export default function FilesView({
         <div className="field" style={{ marginTop: 10 }}>
           <label>Текущая папка на NAS</label>
           <input
-            value={["Корень", ...(share ? [share] : []), ...segments].join(" / ")}
+            value={["Корень", ...segments].join(" / ")}
             readOnly
             spellCheck={false}
             className="mono path-display"

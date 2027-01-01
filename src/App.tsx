@@ -259,18 +259,6 @@ export default function App() {
     });
   };
 
-  const selectShare = async (share: string) => {
-    setConfig(await api.selectFtpsShare(share));
-    setFilesPath("");
-    setFilesOpenRequest({ path: "", token: Date.now() });
-  };
-
-  const clearShare = async () => {
-    setConfig(await api.clearFtpsShare());
-    setFilesPath("");
-    setFilesOpenRequest({ path: "", token: Date.now() });
-  };
-
   useEffect(() => {
     if (!externalEdit || !config?.externalSaveEnabled) return;
     let disposed = false;
@@ -378,18 +366,10 @@ export default function App() {
       ? Math.min(100, Math.round((aggregateTransferred / aggregateTotal) * 100))
       : 0;
   const showTree = tab === "files" && treeVisible;
-  const galleryShare = config.galleryShare.trim().replace(/^\/+|\/+$/g, "");
-  const joinGalleryPath = (path: string) => {
-    const relative = path.trim().replace(/^\/+|\/+$/g, "");
-    if (!galleryShare) return relative;
-    if (relative.toLowerCase() === galleryShare.toLowerCase()) return galleryShare;
-    if (relative.toLowerCase().startsWith(`${galleryShare.toLowerCase()}/`)) {
-      return relative;
-    }
-    return relative ? `${galleryShare}/${relative}` : galleryShare;
-  };
-  const galleryRootPath = joinGalleryPath(config.remoteGalleryPath);
-  const suggestedGalleryRootPath = joinGalleryPath(config.suggestedGalleryPath);
+  const normalizeRootPath = (path: string) => path.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const galleryRootPath = normalizeRootPath(config.remoteGalleryPath) || "Галерея";
+  const suggestedGalleryRootPath =
+    normalizeRootPath(config.suggestedGalleryPath) || "Галерея";
 
   return (
     <div className={`app-shell${navCollapsed ? " collapsed" : ""}${showTree ? "" : " no-tree"}`}>
@@ -476,9 +456,7 @@ export default function App() {
           </button>
         )}
         <div className="sidebar-footer">
-          <div className="mono">
-            {config.ftps.host}/{config.browseShare || config.ftps.share}
-          </div>
+          <div className="mono">{config.ftps.host || "NAS"}</div>
           <div>{config.platform === "android" ? "Android" : config.platform}</div>
           {config.zerotierNetworkId && (
             <div className="mono">{config.zerotierNetworkId}</div>
@@ -490,15 +468,12 @@ export default function App() {
         <FolderTree
           currentPath={filesPath}
           refreshToken={refreshToken}
-          share={config.browseShare || config.ftps.share}
           showFiles={config.treeShowFiles}
           onOpen={(path) => {
             setTab("files");
             setFilesOpenRequest({ path, token: Date.now() });
           }}
           onOpenFile={openTreeFile}
-          onSelectShare={(share) => void selectShare(share)}
-          onClearShare={() => void clearShare()}
           onClose={() => setTreeVisible(false)}
         />
       )}
@@ -527,9 +502,6 @@ export default function App() {
               android={config.android}
               viewMode={config.fileViewMode}
               onPathChange={setFilesPath}
-              share={config.browseShare || config.ftps.share}
-              onSelectShare={(share) => void selectShare(share)}
-              onClearShare={() => void clearShare()}
               onExternalEdit={(session) => {
                 if (config?.externalSaveEnabled) {
                   setExternalEdit(session);
@@ -550,6 +522,7 @@ export default function App() {
               onPathChange={(_path, canGoBack) => setGalleryCanBack(canGoBack)}
               onOpenViewer={openViewer}
               refreshToken={refreshToken}
+              onConfigChange={setConfig}
             />
           )}
           <div style={{ display: tab === "sync" ? "block" : "none" }}>

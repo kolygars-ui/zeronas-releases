@@ -2,6 +2,7 @@
 import { api, errorText, parseCertificateError } from "../api";
 import CloudMark from "./CloudMark";
 import CertificateDialog from "./CertificateDialog";
+import FolderPickerDialog from "./FolderPickerDialog";
 import type {
   CertificateInfo,
   ConnectionMode,
@@ -20,12 +21,10 @@ interface Props {
 
 const emptyFtps: FtpsConfig = {
   host: "",
-  share: "",
   port: 21,
   tlsMode: "auto",
   domain: "",
   username: "",
-  basePath: "",
 };
 
 export default function SetupWizard({ onDone }: Props) {
@@ -51,6 +50,7 @@ export default function SetupWizard({ onDone }: Props) {
   const [certBusy, setCertBusy] = useState(false);
   const [password, setPassword] = useState("");
   const [galleryPath, setGalleryPath] = useState("");
+  const [galleryPickerOpen, setGalleryPickerOpen] = useState(false);
   const [systemInstallDir, setSystemInstallDir] = useState("");
   const [systemAutostart, setSystemAutostart] = useState(true);
   const [systemStartMenu, setSystemStartMenu] = useState(true);
@@ -640,6 +640,9 @@ export default function SetupWizard({ onDone }: Props) {
                   "ZeroTier: укажите IP или имя NAS внутри вашей сети ZeroTier."}
                 {mode === "wireguard" &&
                   "WireGuard: укажите IP или имя NAS внутри вашей WireGuard-сети. Для внутренних имён используйте IP."}
+                <br />
+                Файлы и папки открываются от корня FTPS-сервера — все начальные папки видны
+                сразу.
               </div>
             </div>
             <div className="grid two">
@@ -649,15 +652,6 @@ export default function SetupWizard({ onDone }: Props) {
                   value={ftps.host}
                   onChange={(event) => updateFtps("host", event.target.value)}
                   placeholder="192.168.191.10 или nas.local"
-                  spellCheck={false}
-                />
-              </div>
-              <div className="field">
-                <label>Папка верхнего уровня (Share)</label>
-                <input
-                  value={ftps.share}
-                  onChange={(event) => updateFtps("share", event.target.value)}
-                  placeholder="Например, Save. Пусто — выбрать из папок сервера"
                   spellCheck={false}
                 />
               </div>
@@ -708,23 +702,33 @@ export default function SetupWizard({ onDone }: Props) {
                   autoComplete="current-password"
                 />
               </div>
-              <div className="field">
-                <label>Базовая папка внутри Share (необязательно)</label>
-                <input
-                  value={ftps.basePath}
-                  onChange={(event) => updateFtps("basePath", event.target.value)}
-                  placeholder="Files"
-                  spellCheck={false}
-                />
-              </div>
-              <div className="field">
-                <label>Папка для галереи на NAS</label>
-                <input
-                  value={galleryPath}
-                  onChange={(event) => setGalleryPath(event.target.value)}
-                  placeholder="Пользователь/Галерея"
-                  spellCheck={false}
-                />
+              <div className="field" style={{ gridColumn: "1 / -1" }}>
+                <label>Папка галереи на NAS (полный путь от корня сервера)</label>
+                <div className="row">
+                  <input
+                    value={galleryPath}
+                    onChange={(event) => setGalleryPath(event.target.value)}
+                    placeholder="Например, Save/Галерея или оставьте пустым (по умолчанию «Галерея»)"
+                    spellCheck={false}
+                  />
+                  <button
+                    className="btn"
+                    onClick={() => setGalleryPickerOpen(true)}
+                    disabled={!password.trim()}
+                    title={
+                      password.trim()
+                        ? "Выбрать папку на NAS"
+                        : "Сначала введите пароль FTPS"
+                    }
+                  >
+                    Выбрать папку
+                  </button>
+                </div>
+                <span className="hint">
+                  Можно выбрать существующую папку в проводнике (после проверки соединения
+                  и подтверждения сертификата) или указать полный путь вручную. Позже папку
+                  можно изменить в настройках.
+                </span>
               </div>
             </div>
             <div className="row">
@@ -947,6 +951,28 @@ export default function SetupWizard({ onDone }: Props) {
           if (!certBusy) setCertPrompt(null);
         }}
         onTrust={() => void trustCertificate()}
+      />
+      <FolderPickerDialog
+        open={galleryPickerOpen}
+        title="Папка галереи на NAS"
+        description="Выберите папку от корня FTPS-сервера для сохранения фото и видео."
+        confirmLabel="Выбрать для галереи"
+        initialPath={galleryPath}
+        listPath={(path) =>
+          api.ftpsListDraft(
+            ftps,
+            password,
+            path,
+            networkId.trim(),
+            mode,
+            ztMode,
+          )
+        }
+        onCancel={() => setGalleryPickerOpen(false)}
+        onSelect={(path) => {
+          setGalleryPath(path);
+          setGalleryPickerOpen(false);
+        }}
       />
     </div>
   );

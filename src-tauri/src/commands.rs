@@ -2,7 +2,7 @@ use crate::android_bridge;
 use crate::android_progress;
 use crate::config::{self, AppConfig, CertificateInfo, FtpsConfig, SyncJob, SyncSource};
 use crate::error::{AppError, AppResult};
-use crate::ftps_service::{file_kind, join_rel, normalize_rel, FileEntry};
+use crate::ftps_service::{file_kind, join_rel, normalize_rel, FileEntry, FtpsService};
 use crate::state::AppState;
 use crate::sync::{self, SyncProgress, SyncSummary};
 use crate::zerotier::{self, ZtStatus};
@@ -576,6 +576,45 @@ async fn preflight_certificate(
 }
 
 #[tauri::command]
+pub async fn ftps_list_draft(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ftps: FtpsConfig,
+    password: String,
+    path: String,
+    zerotier_network_id: Option<String>,
+    connection_mode: Option<String>,
+    zerotier_mode: Option<String>,
+) -> AppResult<Vec<FileEntry>> {
+    let network_id = zerotier_network_id.unwrap_or_default();
+    let mode = connection_mode
+        .as_deref()
+        .and_then(config::normalize_connection_mode)
+        .unwrap_or_else(|| state.config().resolved_connection_mode());
+    let provider = zerotier_mode_for(&state, zerotier_mode.as_deref());
+    let mut ftps = ftps;
+    ftps.share.clear();
+    ftps.base_path.clear();
+    let effective =
+        zt_proxy::effective_ftps_config_with_provider(&app, &ftps, mode, &network_id, provider)
+            .await?;
+    let service = FtpsService::new();
+    let current = state.config();
+    service.set_stable(current.stable_mode);
+    service.set_trusted_certificates(current.trusted_certificates.clone());
+    let relative = normalize_rel(&path);
+    let operation = async {
+        let client = service.connect(&effective, &password).await?;
+        service.list_dir(&client, "", &relative).await
+    };
+    let result = tokio::time::timeout(std::time::Duration::from_secs(30), operation)
+        .await
+        .map_err(|_| AppError::msg("FTPS: список папок не получен за 30 секунд"))??;
+    service.reset().await;
+    Ok(result)
+}
+
+#[tauri::command]
 pub async fn test_connection_saved(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -753,14 +792,18 @@ pub async fn save_setup(
     } else if cfg.zerotier_mode.trim().is_empty() {
         cfg.zerotier_mode = cfg.resolved_zerotier_mode().to_string();
     }
-    cfg.ftps = input.ftps;
-    cfg.browse_share = cfg.ftps.share.trim().to_string();
-    cfg.remote_gallery_path = input
+    let mut ftps = input.ftps;
+    ftps.share.clear();
+    ftps.base_path.clear();
+    cfg.ftps = ftps;
+    cfg.browse_share.clear();
+    cfg.gallery_share.clear();
+    let gallery_path = input
         .remote_gallery_path
         .as_deref()
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-        .map(str::to_string)
+        .map(normalize_rel)
+        .filter(|path| !path.is_empty());
+    cfg.remote_gallery_path = gallery_path
         .unwrap_or_else(|| config::suggested_gallery_path(&cfg.ftps));
     if let Some(dir) = input.system_install_dir {
         cfg.system_install_dir = dir.trim().to_string();
@@ -804,9 +847,7 @@ pub async fn save_setup(
     if mode != "wireguard" {
         cfg.wireguard_enabled = false;
     }
-    if !cfg.ftps.share.trim().is_empty() {
-        preflight_certificate(&app, &state, &cfg, &input.password).await?;
-    }
+    preflight_certificate(&app, &state, &cfg, &input.password).await?;
     state.set_config(cfg)?;
     if mode != "wireguard" {
         state.inner.wireguard.stop().await;
@@ -855,38 +896,21 @@ pub async fn save_settings(
     }
 
     let mut cfg = state.config();
-    let old_share = cfg.ftps.share.trim().to_string();
-    let browse_is_default = cfg.browse_share.trim().is_empty()
-        || cfg.browse_share.trim().eq_ignore_ascii_case(&old_share);
-    cfg.ftps = input.ftps;
-    if browse_is_default {
-        cfg.browse_share = cfg.ftps.share.trim().to_string();
-    }
+    let mut ftps = input.ftps;
+    ftps.share.clear();
+    ftps.base_path.clear();
+    cfg.ftps = ftps;
+    cfg.browse_share.clear();
+    cfg.gallery_share.clear();
     if let Some(value) = input.stable_mode {
         cfg.stable_mode = value;
     }
-    if let Some(share) = input.gallery_share {
-        cfg.gallery_share = share
-            .trim()
-            .trim_matches(|ch| ch == '/' || ch == '\\')
-            .to_string();
-    }
     if let Some(path) = input.remote_gallery_path {
-        let mut path = path.trim().replace('\\', "/");
-        let share = cfg.gallery_share.trim();
-        if !share.is_empty() {
-            let prefix = format!("{share}/");
-            if path
-                .to_ascii_lowercase()
-                .starts_with(&prefix.to_ascii_lowercase())
-            {
-                path = path[prefix.len()..].to_string();
-            }
-        }
+        let path = normalize_rel(&path);
         cfg.remote_gallery_path = if path.is_empty() {
             config::suggested_gallery_path(&cfg.ftps)
         } else {
-            path.trim_matches('/').to_string()
+            path
         };
     }
     if let Some(enabled) = input.gallery_enabled {
@@ -1026,10 +1050,8 @@ pub async fn save_settings(
     if cfg.resolved_connection_mode() != "wireguard" {
         cfg.wireguard_enabled = false;
     }
-    if !cfg.ftps.share.trim().is_empty() {
-        if let Ok(test_password) = state.password() {
-            preflight_certificate(&app, &state, &cfg, &test_password).await?;
-        }
+    if let Ok(test_password) = state.password() {
+        preflight_certificate(&app, &state, &cfg, &test_password).await?;
     }
     state.set_config(cfg)?;
     #[cfg(not(target_os = "android"))]
@@ -1097,57 +1119,16 @@ pub async fn pick_local_folder(app: AppHandle) -> AppResult<Option<String>> {
 
 fn resolve_share_path(cfg: &FtpsConfig, path: &str) -> AppResult<(FtpsConfig, String, Option<String>)> {
     let mut cfg = cfg.clone();
-    if !cfg.share.trim().is_empty() {
-        let relative = if path.trim().is_empty() {
-            cfg.normalized_base()
-        } else {
-            normalize_rel(path)
-        };
-        return Ok((cfg, relative, None));
-    }
-    let relative = normalize_rel(path);
-    if relative.is_empty() {
-        return Ok((cfg, relative, None));
-    }
-    let (share, rest) = relative.split_once('/').unwrap_or((relative.as_str(), ""));
-    if share.trim().is_empty() {
-        return Err(AppError::msg("Не указан FTPS-ресурс"));
-    }
-    cfg.share = share.to_string();
+    cfg.share.clear();
     cfg.base_path.clear();
-    Ok((cfg, rest.to_string(), Some(share.to_string())))
+    Ok((cfg, normalize_rel(path), None))
 }
 
 pub(crate) fn resolve_remote_path(
     cfg: &AppConfig,
     path: &str,
 ) -> AppResult<(FtpsConfig, String, Option<String>)> {
-    let gallery = cfg.gallery_share.trim();
-    if !gallery.is_empty() {
-        let normalized = normalize_rel(path);
-        let (head, rest) = normalized
-            .split_once('/')
-            .unwrap_or((normalized.as_str(), ""));
-        if head.eq_ignore_ascii_case(gallery) {
-            let mut ftps = cfg.ftps.clone();
-            ftps.share = gallery.to_string();
-            ftps.base_path.clear();
-            return Ok((ftps, rest.to_string(), Some(gallery.to_string())));
-        }
-    }
-    let mut ftps = cfg.ftps.clone();
-    let browse = cfg.browse_share.trim();
-    if !browse.is_empty() {
-        ftps.share = browse.to_string();
-        ftps.base_path.clear();
-    }
-    resolve_share_path(&ftps, path)
-}
-
-fn prefix_share_path(entries: &mut [FileEntry], share: &str) {
-    for entry in entries {
-        entry.path = format!("{share}/{}", entry.path);
-    }
+    resolve_share_path(&cfg.ftps, path)
 }
 
 #[tauri::command]
@@ -1159,37 +1140,19 @@ pub async fn ftps_list(
     let _guard = state.inner.ftps_lock.lock().await;
     let full_cfg = state.config();
     let password = state.password()?;
-    let browse_share = if full_cfg.browse_share.trim().is_empty() {
-        full_cfg.ftps.share.trim()
-    } else {
-        full_cfg.browse_share.trim()
-    };
     let operation = async {
-        if browse_share.is_empty() && path.trim().is_empty() {
-            let effective = zt_proxy::effective_ftps_config(
-                &app,
-                &full_cfg.ftps,
-                &full_cfg.zerotier_network_id,
-            )
-            .await?;
-            return state.inner.ftps.list_shares(&effective, &password).await;
-        }
-        let (cfg, relative, share_prefix) = resolve_remote_path(&full_cfg, &path)?;
+        let (cfg, relative, _) = resolve_remote_path(&full_cfg, &path)?;
         let effective =
             zt_proxy::effective_ftps_config(&app, &cfg, &full_cfg.zerotier_network_id).await?;
         let client = state.inner.ftps.connect(&effective, &password).await?;
-        let mut entries = match state.inner.ftps.list_dir(&client, "", &relative).await {
-            Ok(entries) => entries,
+        match state.inner.ftps.list_dir(&client, "", &relative).await {
+            Ok(entries) => Ok(entries),
             Err(_) => {
                 state.inner.ftps.reset().await;
                 let client = state.inner.ftps.connect(&effective, &password).await?;
-                state.inner.ftps.list_dir(&client, "", &relative).await?
+                state.inner.ftps.list_dir(&client, "", &relative).await
             }
-        };
-        if let Some(share) = share_prefix {
-            prefix_share_path(&mut entries, &share);
         }
-        Ok(entries)
     };
     match tokio::time::timeout(std::time::Duration::from_secs(30), operation).await {
         Ok(result) => result,
@@ -1301,8 +1264,7 @@ fn build_error_report(cfg: &AppConfig) -> String {
         cfg.resolved_connection_mode()
     );
     let _ = writeln!(report, "FTPS host: {}", cfg.ftps.normalized_host());
-    let _ = writeln!(report, "FTPS share: {}", cfg.ftps.share.trim());
-    let _ = writeln!(report, "Gallery share: {}", cfg.gallery_share.trim());
+    let _ = writeln!(report, "Gallery path: {}", cfg.remote_gallery_path.trim());
     let _ = writeln!(report, "FTPS user: {}", cfg.ftps.auth_user());
     for (label, file_name) in [
         ("Panic log", "zeronas-crash.log"),
@@ -1356,6 +1318,19 @@ pub async fn ensure_gallery_folder(
             Ok(true)
         }
     }
+}
+
+#[tauri::command]
+pub fn set_gallery_path(state: State<'_, AppState>, path: String) -> AppResult<PublicConfig> {
+    let path = normalize_rel(&path);
+    if path.is_empty() {
+        return Err(AppError::msg("Выберите папку для галереи"));
+    }
+    let mut cfg = state.config();
+    cfg.remote_gallery_path = path;
+    cfg.gallery_share.clear();
+    state.set_config(cfg)?;
+    Ok(public_config(&state))
 }
 
 #[tauri::command]
@@ -1499,22 +1474,16 @@ pub fn sync_add_job(
     label: Option<String>,
     local_path: Option<String>,
     android_tree_uri: Option<String>,
-    share: Option<String>,
     remote_path: String,
     mode: Option<String>,
     interval_minutes: Option<u32>,
     delete_enabled: Option<bool>,
 ) -> AppResult<SyncJob> {
-    if remote_path.trim().is_empty() {
+    let remote_path = normalize_sync_remote_path(&remote_path);
+    if remote_path.is_empty() {
         return Err(AppError::msg("Укажите папку назначения на NAS"));
     }
     let source = sync_source(local_path, android_tree_uri)?;
-    let share = share.unwrap_or_default().trim().to_string();
-    let share = if share.is_empty() {
-        state.config().ftps.share.trim().to_string()
-    } else {
-        share
-    };
     let default_label = sync_source_label(&source);
     let job = SyncJob {
         id: uuid::Uuid::new_v4().to_string(),
@@ -1523,8 +1492,8 @@ pub fn sync_add_job(
             .filter(|value| !value.is_empty())
             .unwrap_or(default_label),
         source,
-        share: share.clone(),
-        remote_path: normalize_sync_remote_path(&share, &remote_path),
+        share: String::new(),
+        remote_path,
         mode: sync::normalize_mode(mode.as_deref()),
         interval_minutes: interval_minutes.unwrap_or(15).clamp(1, 1440),
         delete_enabled: delete_enabled.unwrap_or(false),
@@ -1543,23 +1512,17 @@ pub fn sync_update_job(
     label: Option<String>,
     local_path: Option<String>,
     android_tree_uri: Option<String>,
-    share: Option<String>,
     remote_path: String,
     mode: Option<String>,
     interval_minutes: Option<u32>,
     delete_enabled: Option<bool>,
 ) -> AppResult<PublicConfig> {
-    if remote_path.trim().is_empty() {
+    let remote_path = normalize_sync_remote_path(&remote_path);
+    if remote_path.is_empty() {
         return Err(AppError::msg("Укажите папку назначения на NAS"));
     }
     let source = sync_source(local_path, android_tree_uri)?;
     let mut cfg = state.config();
-    let share = share.unwrap_or_default().trim().to_string();
-    let share = if share.is_empty() {
-        cfg.ftps.share.trim().to_string()
-    } else {
-        share
-    };
     let job = cfg
         .sync_jobs
         .iter_mut()
@@ -1575,8 +1538,8 @@ pub fn sync_update_job(
         job.label = label;
     }
     job.source = source;
-    job.share = share.clone();
-    job.remote_path = normalize_sync_remote_path(&share, &remote_path);
+    job.share = String::new();
+    job.remote_path = remote_path;
     job.mode = sync::normalize_mode(mode.as_deref());
     job.interval_minutes = interval_minutes.unwrap_or(job.interval_minutes).clamp(1, 1440);
     job.delete_enabled = delete_enabled.unwrap_or(job.delete_enabled);
@@ -1603,21 +1566,8 @@ fn sync_source(
     }
 }
 
-pub(crate) fn normalize_sync_remote_path(share: &str, remote: &str) -> String {
-    let share = share.trim();
-    let mut parts: Vec<&str> = remote
-        .split(['/', '\\'])
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect();
-    if !share.is_empty()
-        && parts
-            .first()
-            .is_some_and(|part| part.eq_ignore_ascii_case(share))
-    {
-        parts.remove(0);
-    }
-    parts.join("/")
+pub(crate) fn normalize_sync_remote_path(remote: &str) -> String {
+    normalize_rel(remote)
 }
 
 fn sync_source_label(source: &SyncSource) -> String {
@@ -1635,21 +1585,10 @@ fn sync_source_label(source: &SyncSource) -> String {
 pub async fn sync_list_remote_dirs(
     app: AppHandle,
     state: State<'_, AppState>,
-    share: Option<String>,
+    _share: Option<String>,
 ) -> AppResult<Vec<String>> {
     let cfg = state.config();
-    let share = share
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| cfg.ftps.share.trim().to_string());
-    if share.is_empty() {
-        return Err(AppError::msg("Выберите Share для синхронизации"));
-    }
-    let mut ftps = cfg.ftps.clone();
-    ftps.share = share;
-    ftps.base_path.clear();
+    let ftps = cfg.ftps.clone();
     let password = state.password()?;
     let effective =
         zt_proxy::effective_ftps_config(&app, &ftps, &cfg.zerotier_network_id).await?;

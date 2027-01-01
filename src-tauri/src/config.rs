@@ -287,7 +287,7 @@ pub struct AppConfig {
 }
 
 fn default_gallery_path() -> String {
-    "Gallery".to_string()
+    "Галерея".to_string()
 }
 
 fn default_diagnostics_path() -> String {
@@ -355,20 +355,8 @@ pub fn normalize_zerotier_mode(mode: &str) -> Option<&'static str> {
     }
 }
 
-pub fn suggested_gallery_path(ftps: &FtpsConfig) -> String {
-    let user = ftps
-        .username
-        .trim()
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or("")
-        .trim()
-        .trim_matches(|ch| ch == '\\' || ch == '/');
-    if user.is_empty() {
-        "Галерея".to_string()
-    } else {
-        format!("{user}/Галерея")
-    }
+pub fn suggested_gallery_path(_ftps: &FtpsConfig) -> String {
+    "Галерея".to_string()
 }
 
 fn default_update_repo() -> String {
@@ -455,17 +443,19 @@ impl AppConfig {
 
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("config.json");
-        if let Some(cfg) = std::fs::read(&path)
+        if let Some(mut cfg) = std::fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<AppConfig>(&bytes).ok())
         {
+            cfg.normalize_root_model();
             return cfg;
         }
         // First launch of ZeroNAS: import an existing ZeroSMB configuration
-        // without modifying it. SMB host/user/share/basePath stay the same;
+        // without modifying it. SMB host/user credentials stay the same;
         // only the transport changes to FTPS with automatic TLS mode.
         #[cfg(not(target_os = "android"))]
-        if let Some((cfg, password)) = migrate_legacy_config(dir) {
+        if let Some((mut cfg, password)) = migrate_legacy_config(dir) {
+            cfg.normalize_root_model();
             if cfg.save(dir).is_ok() {
                 if let Some(password) = password {
                     let _ = save_password(dir, &cfg.ftps, &password);
@@ -475,6 +465,31 @@ impl AppConfig {
             }
         }
         Self::default()
+    }
+
+    /// Converts settings from the old "share as root" model to the FTPS server
+    /// root model. Paths in gallery and sync jobs become full paths from the
+    /// server root; legacy share fields are cleared. Safe to call repeatedly.
+    fn normalize_root_model(&mut self) {
+        let browse = self.browse_share.trim().to_string();
+        let gallery = self.gallery_share.trim().to_string();
+        let prefix = if gallery.is_empty() { browse } else { gallery };
+        let current_gallery = self.remote_gallery_path.trim().to_string();
+        let base = if current_gallery.is_empty() {
+            default_gallery_path()
+        } else {
+            current_gallery
+        };
+        self.remote_gallery_path = join_root_path(&prefix, &base);
+        self.browse_share.clear();
+        self.gallery_share.clear();
+        self.ftps.share.clear();
+        self.ftps.base_path.clear();
+        for job in &mut self.sync_jobs {
+            let share = job.share.trim().to_string();
+            job.remote_path = join_root_path(&share, &job.remote_path);
+            job.share.clear();
+        }
     }
 
     pub fn save(&self, dir: &Path) -> AppResult<()> {
@@ -488,6 +503,20 @@ impl AppConfig {
         restrict_permissions(&path);
         Ok(())
     }
+}
+
+fn join_root_path(prefix: &str, path: &str) -> String {
+    let prefix = crate::ftps_service::normalize_rel(prefix);
+    let path = crate::ftps_service::normalize_rel(path);
+    if prefix.is_empty() {
+        return path;
+    }
+    let prefix_lower = prefix.to_ascii_lowercase();
+    let path_lower = path.to_ascii_lowercase();
+    if path_lower == prefix_lower || path_lower.starts_with(&format!("{prefix_lower}/")) {
+        return path;
+    }
+    crate::ftps_service::normalize_rel(&format!("{prefix}/{path}"))
 }
 
 #[cfg(not(target_os = "android"))]
@@ -547,7 +576,9 @@ fn migrate_legacy_value(mut value: serde_json::Value) -> Option<AppConfig> {
         "updateRepo".to_string(),
         serde_json::Value::String("kolygars-ui/zeronas".to_string()),
     );
-    serde_json::from_value::<AppConfig>(value).ok()
+    let mut cfg = serde_json::from_value::<AppConfig>(value).ok()?;
+    cfg.normalize_root_model();
+    Some(cfg)
 }
 
 fn restrict_permissions(path: &Path) {
@@ -658,20 +689,48 @@ mod tests {
             "smbStableMode": false,
             "browseShare": "Save",
             "galleryShare": "",
-            "galleryPath": "Gallery",
-            "syncJobs": [],
+            "remoteGalleryPath": "Gallery",
+            "syncJobs": [{
+                "id": "job-1",
+                "label": "Backup",
+                "source": { "kind": "localPath", "value": "C:/Backup" },
+                "share": "Save",
+                "remotePath": "Backup",
+                "mode": "upload_manual",
+                "intervalMinutes": 15,
+                "deleteEnabled": false,
+                "lastSync": 0
+            }],
             "updateRepo": "kolygars-ui/zerosmb-releases"
         });
         let cfg = migrate_legacy_value(legacy).expect("legacy config should migrate");
         assert!(cfg.setup_complete);
         assert_eq!(cfg.ftps.host, "nas.local");
-        assert_eq!(cfg.ftps.share, "Save");
-        assert_eq!(cfg.ftps.base_path, "Files");
+        assert!(cfg.ftps.share.is_empty());
+        assert!(cfg.ftps.base_path.is_empty());
         assert_eq!(cfg.ftps.username, "user");
         assert_eq!(cfg.ftps.domain, "HOME");
         assert_eq!(cfg.ftps.port, 21);
         assert_eq!(cfg.ftps.tls_mode, "auto");
         assert!(!cfg.stable_mode);
+        assert_eq!(cfg.remote_gallery_path, "Save/Gallery");
+        assert!(cfg.browse_share.is_empty());
+        assert!(cfg.gallery_share.is_empty());
+        assert_eq!(cfg.sync_jobs.len(), 1);
+        assert_eq!(cfg.sync_jobs[0].remote_path, "Save/Backup");
+        assert!(cfg.sync_jobs[0].share.is_empty());
         assert_eq!(cfg.update_repo, "kolygars-ui/zeronas");
+    }
+
+    #[test]
+    fn root_model_path_folding_is_idempotent() {
+        let mut cfg = AppConfig::default();
+        cfg.browse_share = "Save".to_string();
+        cfg.remote_gallery_path = "Photos/Галерея".to_string();
+        cfg.normalize_root_model();
+        assert_eq!(cfg.remote_gallery_path, "Save/Photos/Галерея");
+        cfg.remote_gallery_path = "Save/Photos/Галерея".to_string();
+        cfg.normalize_root_model();
+        assert_eq!(cfg.remote_gallery_path, "Save/Photos/Галерея");
     }
 }

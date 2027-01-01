@@ -239,14 +239,14 @@ async fn help() -> Response {
 Доступ регулируется разрешениями и списком запрещённых папок в настройках ZeroNAS.
 
 ## Правила путей
-Параметр path — путь относительно корня FTPS share, например:
-- Documents
+Параметр path — путь относительно корня FTPS-сервера, например:
+- Save/Documents
 - Photos/2026
 Пути нормализуются, переход через .. запрещён. Запрещённые в приложении папки скрыты и недоступны.
 
 ## Маршруты
 GET /v1/info
-  Права доступа, share, basePath и запрещённые пути.
+  Права доступа, корень сервера и запрещённые пути.
 
 GET /v1/files?path=<папка>
   Список файлов и папок. Требуется разрешение «Скачивание и чтение».
@@ -289,8 +289,8 @@ async fn info(
     Ok(Json(json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
-        "share": cfg.ftps.share,
-        "basePath": cfg.ftps.base_path,
+        "root": "/",
+        "galleryPath": cfg.remote_gallery_path,
         "permissions": {
             "download": cfg.ai_allow_download,
             "modify": cfg.ai_allow_modify,

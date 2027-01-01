@@ -112,22 +112,16 @@ impl FtpsService {
         if host.is_empty() {
             return Err(AppError::msg("Укажите адрес NAS (host/IP)"));
         }
-        let share = cfg.normalized_share();
-        if share.is_empty() {
-            return Err(AppError::msg("Выберите папку верхнего уровня (Share)"));
-        }
         if cfg.port == 0 {
             return Err(AppError::msg("Некорректный порт FTPS"));
         }
         let key = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}",
             host,
             cfg.port,
             cfg.normalized_tls_mode(),
-            share,
             cfg.auth_user(),
             password,
-            cfg.normalized_base(),
             cfg.dialer.route_key()
         );
         let mut guard = self.cached.lock().await;
@@ -140,24 +134,17 @@ impl FtpsService {
         let client = FtpClient::new(
             cfg,
             &host,
-            &share,
+            "",
             password,
             negotiated.endpoint,
             &negotiated.certificate.fingerprint,
         )?;
         let mut session = client.checkout().await?;
-        let cwd_result = session
-            .stream
-            .cwd(join_abs("", &share))
-            .await
-            .map_err(|error| {
-                AppError::msg(format!(
-                    "FTPS: папка верхнего уровня «{share}» недоступна: {error}"
-                ))
-            });
-        match cwd_result {
-            Ok(()) => {}
-            Err(error) => return Err(error),
+        let root_list = list_entries(&mut session.stream, "/", session.supports_mlsd).await;
+        if let Err(error) = root_list {
+            return Err(AppError::msg(format!(
+                "FTPS: корневая папка сервера недоступна: {error}"
+            )));
         }
         client.release(session).await;
         let client = client;
@@ -186,28 +173,18 @@ impl FtpsService {
             return Err(AppError::msg("Укажите адрес NAS (host/IP)"));
         }
         let negotiated = self.negotiate(cfg, &host).await?;
-        let share = cfg.normalized_share();
         let client = FtpClient::new(
             cfg,
             &host,
-            &share,
+            "",
             password,
             negotiated.endpoint,
             &negotiated.certificate.fingerprint,
         )?;
         let mut session = client.checkout().await?;
-        let relative = join_rel(&share, &cfg.normalized_base());
-        let target = join_abs("", &relative);
-        if let Err(error) =
-            list_entries(&mut session.stream, &target, session.supports_mlsd).await
-        {
+        if let Err(error) = list_entries(&mut session.stream, "/", session.supports_mlsd).await {
             return Err(AppError::msg(format!(
-                "FTPS: папка «{}» недоступна: {error}",
-                if relative.is_empty() {
-                    "/".to_string()
-                } else {
-                    format!("/{relative}")
-                }
+                "FTPS: корневая папка сервера недоступна: {error}"
             )));
         }
         let _ = tokio::time::timeout(Duration::from_secs(1), session.stream.quit()).await;
@@ -1551,7 +1528,7 @@ mod tests {
     fn live_config(port: u16, mode: &str) -> FtpsConfig {
         FtpsConfig {
             host: "127.0.0.1".to_string(),
-            share: "Save".to_string(),
+            share: String::new(),
             port,
             tls_mode: mode.to_string(),
             domain: String::new(),
@@ -1583,36 +1560,57 @@ mod tests {
         assert!(service.test_connection(&cfg, "wrong").await.is_err());
 
         let client = service.connect(&cfg, "naspass").await.unwrap();
-        let entries = service.list_dir(&client, "", "").await.unwrap();
+        let root_entries = service.list_dir(&client, "", "").await.unwrap();
+        let root_names: Vec<&str> = root_entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert!(root_names.contains(&"Save"));
+        assert!(root_names.contains(&"Photos"));
+        assert!(root_entries[0].is_dir);
+
+        let entries = service.list_dir(&client, "", "Save").await.unwrap();
         let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
         assert!(names.contains(&"hello.txt"));
         assert!(names.contains(&"big.bin"));
         assert!(names.contains(&"Docs"));
         assert!(entries[0].is_dir);
 
-        let len = service.file_len(&client, "", "big.bin").await.unwrap();
+        let len = service.file_len(&client, "", "Save/big.bin").await.unwrap();
         assert_eq!(len, 3 * 1024 * 1024);
-        let partial = service.read_range(&client, "", "big.bin", 1000, 500).await.unwrap();
+        let partial = service
+            .read_range(&client, "", "Save/big.bin", 1000, 500)
+            .await
+            .unwrap();
         assert_eq!(partial.len(), 500);
         assert!(partial.iter().enumerate().all(|(i, b)| *b == ((1000 + i) % 251) as u8));
-        let small = service.read_range(&client, "", "hello.txt", 0, 1024).await.unwrap();
+        let small = service
+            .read_range(&client, "", "Save/hello.txt", 0, 1024)
+            .await
+            .unwrap();
         assert_eq!(small, b"hello from ftps\n");
 
         let local = std::env::temp_dir().join(format!("zeronas-upload-{}.bin", uuid::Uuid::new_v4()));
         let payload: Vec<u8> = (0..600_000).map(|i| (i % 239) as u8).collect();
         tokio::fs::write(&local, &payload).await.unwrap();
         let uploaded = service
-            .upload_file_with_time(&client, "Docs/upload.bin", &local, Some(1_700_000_000))
+            .upload_file_with_time(&client, "Save/Docs/upload.bin", &local, Some(1_700_000_000))
             .await
             .unwrap();
         assert_eq!(uploaded, payload.len() as u64);
-        let read_back = service.read_range(&client, "", "Docs/upload.bin", 0, payload.len()).await.unwrap();
+        let read_back = service
+            .read_range(&client, "", "Save/Docs/upload.bin", 0, payload.len())
+            .await
+            .unwrap();
         assert_eq!(read_back, payload);
-        let upload_len = service.file_len(&client, "", "Docs/upload.bin").await.unwrap();
+        let upload_len = service
+            .file_len(&client, "", "Save/Docs/upload.bin")
+            .await
+            .unwrap();
         assert_eq!(upload_len, payload.len() as u64);
 
         let downloaded = std::env::temp_dir().join(format!("zeronas-download-{}.bin", uuid::Uuid::new_v4()));
-        let downloaded_bytes = service.download_file(&client, "Docs/upload.bin", &downloaded).await.unwrap();
+        let downloaded_bytes = service
+            .download_file(&client, "Save/Docs/upload.bin", &downloaded)
+            .await
+            .unwrap();
         assert_eq!(downloaded_bytes, payload.len() as u64);
         assert_eq!(tokio::fs::read(&downloaded).await.unwrap(), payload);
 
@@ -1621,13 +1619,13 @@ mod tests {
         assert_eq!(folder.len(), 1);
         assert_eq!(folder[0].name, "Sub");
 
-        let tree = service.list_tree(&client, "", "Docs").await.unwrap();
-        assert!(tree.contains_key("Docs/upload.bin"));
+        let tree = service.list_tree(&client, "", "Save/Docs").await.unwrap();
+        assert!(tree.contains_key("Save/Docs/upload.bin"));
 
         service.delete_path(&client, "NewFolder/Sub").await.unwrap();
         service.delete_path(&client, "NewFolder").await.unwrap();
-        service.delete_tree(&client, "Docs/upload.bin").await.unwrap();
-        assert!(service.file_len(&client, "", "Docs/upload.bin").await.is_err());
+        service.delete_tree(&client, "Save/Docs/upload.bin").await.unwrap();
+        assert!(service.file_len(&client, "", "Save/Docs/upload.bin").await.is_err());
 
         let shares = service.list_shares(&cfg, "naspass").await.unwrap();
         let share_names: Vec<&str> = shares.iter().map(|entry| entry.name.as_str()).collect();

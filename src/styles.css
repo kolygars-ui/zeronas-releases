@@ -2216,6 +2216,112 @@ body.theme-light .external-save-bar {
 }
 .req { color: #ff6b6b; margin-left: 2px; }
 
+.sync-zone {
+  margin-top: 12px;
+  padding: 12px 14px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(140, 160, 210, 0.22);
+  background: rgba(20, 30, 55, 0.35);
+}
+.sync-zone-local {
+  border-color: rgba(20, 201, 177, 0.55);
+  background: rgba(20, 201, 177, 0.08);
+}
+.sync-zone-remote {
+  border-color: rgba(255, 180, 84, 0.55);
+  background: rgba(255, 180, 84, 0.08);
+}
+.sync-zone-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sync-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+.sync-badge-local {
+  color: #042f2e;
+  background: #5eead4;
+}
+.sync-badge-remote {
+  color: #3b2400;
+  background: #ffc56e;
+}
+.sync-zone-local .field label {
+  color: #5eead4;
+}
+.sync-zone-remote .field label {
+  color: #ffc56e;
+}
+.sync-zone-local .field input {
+  border-color: rgba(20, 201, 177, 0.4);
+}
+.sync-zone-remote .field input {
+  border-color: rgba(255, 180, 84, 0.4);
+}
+.sync-contents-note {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 107, 107, 0.6);
+  background: rgba(255, 107, 107, 0.12);
+  color: #ffd6d6;
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+.sync-contents-note span {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #ffb3b3;
+}
+.sync-job-local {
+  color: #5eead4 !important;
+}
+.chip.sync-job-remote {
+  color: #ffc56e;
+  border-color: rgba(255, 180, 84, 0.45);
+  background: rgba(255, 180, 84, 0.1);
+}
+body.theme-light .sync-zone {
+  background: rgba(255, 255, 255, 0.75);
+}
+body.theme-light .sync-zone-local {
+  border-color: rgba(4, 120, 87, 0.45);
+  background: rgba(20, 184, 166, 0.1);
+}
+body.theme-light .sync-zone-remote {
+  border-color: rgba(180, 83, 9, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+}
+body.theme-light .sync-zone-local .field label,
+body.theme-light .sync-job-local {
+  color: #0f766e !important;
+}
+body.theme-light .sync-zone-remote .field label,
+body.theme-light .chip.sync-job-remote {
+  color: #9a4d00 !important;
+}
+body.theme-light .sync-contents-note {
+  color: #7f1d1d;
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(185, 28, 28, 0.45);
+}
+body.theme-light .sync-contents-note span {
+  color: #991b1b;
+}
+
 .cert-card { max-width: 680px; width: min(680px, calc(100vw - 32px)); }
 .cert-details {
   display: grid;
