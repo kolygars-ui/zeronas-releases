@@ -90,6 +90,7 @@ export interface PublicConfig {
   galleryEnabled: boolean;
   galleryColumns: number;
   fileNameScale: number;
+  pathFontScale: number;
   fileViewMode: "list" | "details";
   treeShowFiles: boolean;
   treeFontScale: number;
@@ -160,6 +161,7 @@ export interface SettingsInput {
   galleryEnabled?: boolean;
   galleryColumns?: number;
   fileNameScale?: number;
+  pathFontScale?: number;
   fileViewMode?: "list" | "details";
   treeShowFiles?: boolean;
   treeFontScale?: number;

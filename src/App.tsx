@@ -118,6 +118,10 @@ export default function App() {
       "--tree-font-scale",
       String(config.treeFontScale / 100),
     );
+    document.documentElement.style.setProperty(
+      "--path-font-scale",
+      String((config.pathFontScale ?? 100) / 100),
+    );
     applyTheme(config.themeColor);
   }, [config]);
 

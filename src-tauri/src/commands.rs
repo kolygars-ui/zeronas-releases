@@ -42,6 +42,7 @@ pub struct PublicConfig {
     pub gallery_enabled: bool,
     pub gallery_columns: u8,
     pub file_name_scale: u8,
+    pub path_font_scale: u8,
     pub file_view_mode: String,
     pub tree_show_files: bool,
     pub tree_font_scale: u8,
@@ -117,6 +118,7 @@ pub struct SettingsInput {
     pub gallery_enabled: Option<bool>,
     pub gallery_columns: Option<u8>,
     pub file_name_scale: Option<u8>,
+    pub path_font_scale: Option<u8>,
     pub file_view_mode: Option<String>,
     pub tree_show_files: Option<bool>,
     pub tree_font_scale: Option<u8>,
@@ -302,6 +304,7 @@ fn public_config(state: &AppState) -> PublicConfig {
         gallery_enabled: cfg.gallery_enabled,
         gallery_columns: cfg.gallery_columns,
         file_name_scale: cfg.file_name_scale,
+        path_font_scale: cfg.path_font_scale,
         file_view_mode: cfg.file_view_mode,
         tree_show_files: cfg.tree_show_files,
         tree_font_scale: cfg.tree_font_scale,
@@ -922,6 +925,9 @@ pub async fn save_settings(
     }
     if let Some(scale) = input.file_name_scale {
         cfg.file_name_scale = scale.clamp(80, 180);
+    }
+    if let Some(scale) = input.path_font_scale {
+        cfg.path_font_scale = scale.clamp(70, 200);
     }
     if let Some(mode) = input.file_view_mode {
         cfg.file_view_mode = if mode == "details" { "details" } else { "list" }.to_string();

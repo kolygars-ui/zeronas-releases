@@ -220,6 +220,8 @@ pub struct AppConfig {
     pub gallery_columns: u8,
     #[serde(default = "default_file_name_scale")]
     pub file_name_scale: u8,
+    #[serde(default = "default_path_font_scale")]
+    pub path_font_scale: u8,
     #[serde(default = "default_file_view_mode")]
     pub file_view_mode: String,
     #[serde(default = "default_true")]
@@ -316,6 +318,10 @@ fn default_file_name_scale() -> u8 {
     100
 }
 
+fn default_path_font_scale() -> u8 {
+    100
+}
+
 fn default_file_view_mode() -> String {
     "list".to_string()
 }
@@ -382,6 +388,7 @@ impl Default for AppConfig {
             gallery_enabled: true,
             gallery_columns: default_gallery_columns(),
             file_name_scale: default_file_name_scale(),
+            path_font_scale: default_path_font_scale(),
             file_view_mode: default_file_view_mode(),
             tree_show_files: true,
             tree_font_scale: default_tree_font_scale(),

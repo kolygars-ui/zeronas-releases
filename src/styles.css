@@ -495,14 +495,15 @@ button {
 }
 
 .btn.danger {
-  background: linear-gradient(135deg, #dc2626, #b91c1c);
-  border-color: rgba(255, 140, 140, 0.6);
-  color: #fff;
+  background: transparent;
+  border-color: rgba(255, 120, 120, 0.38);
+  color: #ff9c9c;
   font-weight: 600;
 }
 .btn.danger:hover {
-  background: linear-gradient(135deg, #ef4444, #dc2626);
-  border-color: rgba(255, 170, 170, 0.8);
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(255, 120, 120, 0.62);
+  color: #ffb3b3;
 }
 .btn.danger.ghost {
   background: transparent;
@@ -812,7 +813,7 @@ button {
   border-radius: 10px;
   border: 1px solid rgba(140, 160, 210, 0.22);
   background: rgba(6, 10, 22, 0.7);
-  font-size: calc(19px * var(--file-name-scale, 1));
+  font-size: calc(19px * var(--path-font-scale, 1));
   font-weight: 600;
   line-height: 1.45;
 }
@@ -1775,14 +1776,15 @@ body.theme-light .btn.primary {
 }
 
 body.theme-light .btn.danger {
-  background: linear-gradient(135deg, #dc2626, #b91c1c);
-  border-color: rgba(185, 28, 28, 0.55);
-  color: #fff;
+  background: transparent;
+  border-color: rgba(185, 28, 28, 0.38);
+  color: #b91c1c;
 }
 
 body.theme-light .btn.danger:hover {
-  background: linear-gradient(135deg, #ef4444, #dc2626);
-  border-color: rgba(185, 28, 28, 0.7);
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(185, 28, 28, 0.6);
+  color: #991b1b;
 }
 
 body.theme-light .btn.danger.ghost {

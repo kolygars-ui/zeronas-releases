@@ -69,6 +69,7 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
   const [diagnosticsPickerOpen, setDiagnosticsPickerOpen] = useState(false);
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
   const [fileNameScale, setFileNameScale] = useState(config.fileNameScale);
+  const [pathFontScale, setPathFontScale] = useState(config.pathFontScale ?? 100);
   const [fileViewMode, setFileViewMode] = useState(config.fileViewMode);
   const [treeShowFiles, setTreeShowFiles] = useState(config.treeShowFiles);
   const [treeFontScale, setTreeFontScale] = useState(config.treeFontScale);
@@ -140,6 +141,7 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
     setDownloadDir(config.downloadDir);
     setDiagnosticsPath(config.diagnosticsPath);
     setFileNameScale(config.fileNameScale);
+    setPathFontScale(config.pathFontScale ?? 100);
     setFileViewMode(config.fileViewMode);
     setTreeShowFiles(config.treeShowFiles);
     setTreeFontScale(config.treeFontScale);
@@ -203,6 +205,7 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
         downloadDir,
         diagnosticsPath,
         fileNameScale,
+        pathFontScale,
         fileViewMode,
         treeShowFiles,
         treeFontScale,
@@ -536,6 +539,19 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
               onChange={(event) => setFileNameScale(Number(event.target.value))}
             >
               {[100, 110, 120, 130, 150, 170].map((value) => (
+                <option key={value} value={value}>
+                  {value}%
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label>Размер шрифта пути к текущей папке</label>
+            <select
+              value={pathFontScale}
+              onChange={(event) => setPathFontScale(Number(event.target.value))}
+            >
+              {[70, 80, 90, 100, 110, 120, 130, 150, 170, 200].map((value) => (
                 <option key={value} value={value}>
                   {value}%
                 </option>
