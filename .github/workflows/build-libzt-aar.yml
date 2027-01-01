@@ -1,0 +1,129 @@
+name: Build libzt AAR
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout libzt
+        uses: actions/checkout@v7
+        with:
+          repository: zerotier/libzt
+          ref: 1.8.10
+          submodules: recursive
+          path: libzt
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK / NDK / CMake
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;27.3.13750724" \
+            "cmake;3.22.1"
+
+      - name: Add custom roots JNI binding
+        working-directory: libzt
+        run: |
+          cat >> src/bindings/java/JavaSockets.cxx <<'EOF'
+          JNIEXPORT jint JNICALL
+          Java_com_zeronas_app_ZeroNasPlugin_ztsInitSetRoots(JNIEnv* env, jobject thiz, jbyteArray data, jint len)
+          {
+              jbyte* buf = env->GetByteArrayElements(data, nullptr);
+              int result = zts_init_set_roots((const void*)buf, (unsigned int)len);
+              env->ReleaseByteArrayElements(data, buf, JNI_ABORT);
+              return result;
+          }
+          EOF
+      - name: Upgrade Gradle project and build arm64 AAR
+        working-directory: libzt/pkg/android
+        run: |
+          sed -i 's|^distributionUrl=.*|distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-bin.zip|' gradle/wrapper/gradle-wrapper.properties
+          cat > build.gradle <<'EOF'
+          buildscript {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+              dependencies {
+                  classpath 'com.android.tools.build:gradle:8.5.2'
+              }
+          }
+
+          allprojects {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
+          cat > app/build.gradle <<'EOF'
+          apply plugin: 'com.android.library'
+
+          android {
+              compileSdk 34
+              namespace 'com.example.zerotier'
+
+              defaultConfig {
+                  minSdk 21
+                  targetSdk 34
+                  externalNativeBuild {
+                      cmake {
+                          cppFlags ""
+                          version '3.22.1'
+                          arguments "-DZTS_ENABLE_JAVA=ON", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                      }
+                  }
+                  ndk {
+                      abiFilters "arm64-v8a"
+                  }
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              externalNativeBuild {
+                  cmake {
+                      path "../../../CMakeLists.txt"
+                      version '3.22.1'
+                  }
+              }
+
+              ndkVersion '27.3.13750724'
+
+              sourceSets {
+                  main {
+                      java {
+                          srcDir 'src/main/java'
+                          srcDir '../../../src/bindings/java'
+                      }
+                  }
+              }
+          }
+
+          dependencies {
+              implementation fileTree(dir: 'libs', include: ['*.jar'])
+          }
+          EOF
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleRelease
+          ls -lh app/build/outputs/aar/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libzt-aar-arm64
+          path: libzt/pkg/android/app/build/outputs/aar/app-release.aar
+          if-no-files-found: error

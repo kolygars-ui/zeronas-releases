@@ -1,0 +1,78 @@
+name: Build libzt desktop
+
+on:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: zerotier/libzt
+          ref: 1.8.10
+          submodules: recursive
+          path: libzt
+      - name: Build static libzt
+        working-directory: libzt
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_STATIC_LIB=ON \
+            -DBUILD_SHARED_LIB=ON \
+            -DBUILD_HOST_EXAMPLES=OFF \
+            -DZTS_DISABLE_CENTRAL_API=ON \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build -j"$(nproc)"
+          mkdir -p ../out
+          find build -name 'libzt.a' -exec cp {} ../out/libzt.a \;
+          find build -name 'libzt.a' -ls
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libzt-desktop-linux
+          path: out/libzt.a
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: zerotier/libzt
+          ref: 1.8.10
+          submodules: recursive
+          path: libzt
+      - name: Add nlohmann include path
+        shell: pwsh
+        working-directory: libzt
+        run: |
+          $c = Get-Content CMakeLists.txt -Raw
+          $c = $c.Replace('include_directories(${ZTO_SRC_DIR}/osdep)', 'include_directories(${ZTO_SRC_DIR}/osdep)
+          include_directories(${ZTO_SRC_DIR}/ext)')
+          $c = $c.Replace('project(zt)', 'cmake_policy(SET CMP0091 NEW)
+          project(zt)')
+          Set-Content CMakeLists.txt $c -NoNewline
+      - name: Build static libzt
+        shell: pwsh
+        working-directory: libzt
+        run: |
+          cmake -S . -B build -A x64 `
+            "-DCMAKE_BUILD_TYPE=Release" `
+            "-DBUILD_STATIC_LIB=ON" `
+            "-DBUILD_SHARED_LIB=ON" `
+            "-DBUILD_HOST_EXAMPLES=OFF" `
+            "-DBUILD_HOST_SELFTEST=OFF" `
+            "-DZTS_DISABLE_CENTRAL_API=ON" `
+            "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" `
+            "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+          cmake --build build --config Release
+          New-Item -ItemType Directory -Path ..\out -Force | Out-Null
+          $lib = Get-ChildItem -Recurse -Filter zt.lib build | Select-Object -First 1
+          if (-not $lib) { throw "zt.lib not found" }
+          Copy-Item $lib.FullName ..\out\zt.lib
+          Get-ChildItem ..\out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libzt-desktop-windows
+          path: out/zt.lib
+          if-no-files-found: error
