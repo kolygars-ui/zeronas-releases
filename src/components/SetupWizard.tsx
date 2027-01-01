@@ -3,6 +3,7 @@ import { api, errorText, parseCertificateError } from "../api";
 import CloudMark from "./CloudMark";
 import CertificateDialog from "./CertificateDialog";
 import FolderPickerDialog from "./FolderPickerDialog";
+import { useToast } from "../toast";
 import type {
   CertificateInfo,
   ConnectionMode,
@@ -28,6 +29,7 @@ const emptyFtps: FtpsConfig = {
 };
 
 export default function SetupWizard({ onDone }: Props) {
+  const toast = useToast();
   const [step, setStep] = useState(0);
   const [mode, setMode] = useState<ConnectionMode>("local");
   const [ztMode, setZtMode] = useState<ZerotierMode>("system");
@@ -35,12 +37,10 @@ export default function SetupWizard({ onDone }: Props) {
   const [networkId, setNetworkId] = useState("");
   const [zt, setZt] = useState<ZtStatus | null>(null);
   const [ztBusy, setZtBusy] = useState(false);
-  const [ztMessage, setZtMessage] = useState("");
   const [planetInfo, setPlanetInfo] = useState<PlanetInfo | null>(null);
   const [planetBusy, setPlanetBusy] = useState(false);
   const [wireguard, setWireguard] = useState<WireGuardStatus | null>(null);
   const [wireguardBusy, setWireguardBusy] = useState(false);
-  const [wireguardMessage, setWireguardMessage] = useState("");
   const [ftps, setFtps] = useState<FtpsConfig>(emptyFtps);
   const [certPrompt, setCertPrompt] = useState<{
     certificate: CertificateInfo;
@@ -65,8 +65,6 @@ export default function SetupWizard({ onDone }: Props) {
   const [notifySync, setNotifySync] = useState(true);
   const [notifyErrors, setNotifyErrors] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
 
   const isAndroid = runtime?.android ?? false;
   const isLinux = runtime?.platform === "linux";
@@ -95,28 +93,23 @@ export default function SetupWizard({ onDone }: Props) {
   };
 
   const chooseMode = (next: ConnectionMode) => {
-    setError("");
-    setInfo("");
     setMode(next);
     setStep(next === "local" ? 2 : 1);
   };
 
   const connectZt = async (): Promise<boolean> => {
-    setError("");
-    setInfo("");
     if (!networkId.trim()) {
-      setError("Введите Network ID из ZeroTier Central");
+      toast.error("Введите Network ID из ZeroTier Central");
       return false;
     }
     setZtBusy(true);
     try {
       const status = await api.ztJoin(networkId.trim(), ztMode);
       setZt(status);
-      setZtMessage(status.message);
-      setInfo(status.message);
+      toast.success(status.message);
       return true;
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
       return false;
     } finally {
       setZtBusy(false);
@@ -125,18 +118,16 @@ export default function SetupWizard({ onDone }: Props) {
 
   const pickPlanet = async () => {
     setPlanetBusy(true);
-    setError("");
-    setInfo("");
     try {
       const info = await api.pickPlanet(ztMode);
       setPlanetInfo(info);
-      setInfo(
+      toast.success(
         ztMode === "system"
           ? "Файл planet установлен в системный ZeroTier."
           : "Свой planet выбран. Переподключите ZeroTier, чтобы применить.",
       );
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setPlanetBusy(false);
     }
@@ -144,14 +135,12 @@ export default function SetupWizard({ onDone }: Props) {
 
   const clearPlanet = async () => {
     setPlanetBusy(true);
-    setError("");
-    setInfo("");
     try {
       const info = await api.clearPlanet(ztMode);
       setPlanetInfo(info);
-      setInfo(info.message);
+      toast.success(info.message);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setPlanetBusy(false);
     }
@@ -163,16 +152,14 @@ export default function SetupWizard({ onDone }: Props) {
 
   const pickWireGuard = async () => {
     setWireguardBusy(true);
-    setError("");
-    setWireguardMessage("");
     try {
       const path = await api.wireguardPickConfig();
       if (path) {
         await refreshWireGuard();
-        setWireguardMessage("Конфигурация выбрана");
+        toast.success("Конфигурация выбрана");
       }
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setWireguardBusy(false);
     }
@@ -180,14 +167,12 @@ export default function SetupWizard({ onDone }: Props) {
 
   const connectWireGuard = async (): Promise<boolean> => {
     setWireguardBusy(true);
-    setError("");
-    setWireguardMessage("");
     try {
-      setWireguardMessage(await api.wireguardConnect());
+      toast.success(await api.wireguardConnect());
       await refreshWireGuard();
       return true;
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
       return false;
     } finally {
       setWireguardBusy(false);
@@ -196,28 +181,24 @@ export default function SetupWizard({ onDone }: Props) {
 
   const disconnectWireGuard = async () => {
     setWireguardBusy(true);
-    setError("");
-    setWireguardMessage("");
     try {
-      setWireguardMessage(await api.wireguardDisconnect());
+      toast.success(await api.wireguardDisconnect());
       await refreshWireGuard();
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setWireguardBusy(false);
     }
   };
 
   const nextFromVpn = async () => {
-    setError("");
-    setInfo("");
     if (mode === "zerotier") {
       if (await connectZt()) setStep(2);
       return;
     }
     if (mode === "wireguard") {
       if (!wireguard?.configured) {
-        setError("Выберите конфигурацию WireGuard (.conf)");
+        toast.error("Выберите конфигурацию WireGuard (.conf)");
         return;
       }
       if (wireguard.connected || (await connectWireGuard())) setStep(2);
@@ -225,27 +206,23 @@ export default function SetupWizard({ onDone }: Props) {
   };
 
   const backFromFtps = () => {
-    setError("");
-    setInfo("");
     setStep(mode === "local" ? 0 : 1);
   };
 
   const test = async () => {
-    setError("");
-    setInfo("");
     setBusy(true);
     try {
       if (mode === "wireguard" && !wireguard?.connected) {
         if (!(await connectWireGuard())) return;
       }
       await api.testConnection(ftps, password, networkId.trim(), mode, ztMode);
-      setInfo("FTPS-соединение установлено, доступ к папке есть.");
+      toast.success("FTPS-соединение установлено, доступ к папке есть.");
     } catch (cause) {
       const certificate = parseCertificateError(cause);
       if (certificate) {
         setCertPrompt({ certificate, retry: "test" });
       } else {
-        setError(errorText(cause));
+        toast.error(errorText(cause));
       }
     } finally {
       setBusy(false);
@@ -257,7 +234,6 @@ export default function SetupWizard({ onDone }: Props) {
     const retry = certPrompt.retry;
     const skipIntegration = certPrompt.skipIntegration;
     setCertBusy(true);
-    setError("");
     try {
       await api.trustFtpsCertificate(certPrompt.certificate);
       setCertPrompt(null);
@@ -268,15 +244,13 @@ export default function SetupWizard({ onDone }: Props) {
       }
     } catch (cause) {
       setCertPrompt(null);
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setCertBusy(false);
     }
   };
 
   const save = async (skipIntegration = false) => {
-    setError("");
-    setInfo("");
     setBusy(true);
     try {
       if (mode === "wireguard" && !wireguard?.connected) {
@@ -305,7 +279,7 @@ export default function SetupWizard({ onDone }: Props) {
         downloadKeepStructure,
       });
       if (!isAndroid && installDir) {
-        setInfo(await api.installSystem(installDir));
+        toast.success(await api.installSystem(installDir));
         onDone(await api.getConfig());
       } else {
         onDone(config);
@@ -315,7 +289,7 @@ export default function SetupWizard({ onDone }: Props) {
       if (certificate) {
         setCertPrompt({ certificate, retry: "save", skipIntegration });
       } else {
-        setError(errorText(cause));
+        toast.error(errorText(cause));
       }
     } finally {
       setBusy(false);
@@ -523,7 +497,6 @@ export default function SetupWizard({ onDone }: Props) {
                 </span>
               </div>
             )}
-            {ztMessage && <div className="hint">{ztMessage}</div>}
             {zt?.address && <div className="hint mono">Node ID: {zt.address}</div>}
             {zt && zt.networks.length > 0 && (
               <div>
@@ -620,7 +593,6 @@ export default function SetupWizard({ onDone }: Props) {
               </button>
             </div>
             {wireguard?.message && <div className="hint">{wireguard.message}</div>}
-            {wireguardMessage && <div className="success">{wireguardMessage}</div>}
           </div>
         )}
 
@@ -782,7 +754,7 @@ export default function SetupWizard({ onDone }: Props) {
                         const picked = await api.pickLocalFolder();
                         if (picked) setSystemInstallDir(picked);
                       } catch (cause) {
-                        setError(errorText(cause));
+                        toast.error(errorText(cause));
                       }
                     }}
                   >
@@ -848,7 +820,7 @@ export default function SetupWizard({ onDone }: Props) {
                         const picked = await api.pickLocalFolder();
                         if (picked) setDownloadDir(picked);
                       } catch (cause) {
-                        setError(errorText(cause));
+                        toast.error(errorText(cause));
                       }
                     }}
                   >
@@ -941,8 +913,6 @@ export default function SetupWizard({ onDone }: Props) {
           </div>
         )}
 
-        {error && <div className="error" style={{ marginTop: 14 }}>{error}</div>}
-        {info && <div className="success" style={{ marginTop: 14 }}>{info}</div>}
       </div>
       <CertificateDialog
         certificate={certPrompt?.certificate ?? null}

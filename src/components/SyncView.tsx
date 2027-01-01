@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, formatBytes } from "../api";
+import { useToast } from "../toast";
 import type {
   PublicConfig,
   SyncActive,
   SyncJob,
   SyncMode,
   SyncProgress,
-  SyncSummary,
 } from "../types";
 import FolderPickerDialog from "./FolderPickerDialog";
 
@@ -80,6 +80,7 @@ function runLabel(job: SyncJob): string {
 }
 
 export default function SyncView({ android, config, onConfigChange }: Props) {
+  const toast = useToast();
   const [label, setLabel] = useState("");
   const [remote, setRemote] = useState("");
   const [remotePickerOpen, setRemotePickerOpen] = useState(false);
@@ -90,12 +91,9 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
   const [intervalMinutes, setIntervalMinutes] = useState(15);
   const [deleteEnabled, setDeleteEnabled] = useState(false);
   const [editingId, setEditingId] = useState("");
-  const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
   const [runningId, setRunningId] = useState("");
   const [progress, setProgress] = useState<SyncProgress | null>(null);
-  const [summary, setSummary] = useState<SyncSummary | null>(null);
   const [activeSync, setActiveSync] = useState<SyncActive | null>(null);
   const activeRef = useRef<SyncActive | null>(null);
 
@@ -144,7 +142,6 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
   };
 
   const pickLocal = async () => {
-    setError("");
     try {
       const picked = await api.pickLocalFolder();
       if (picked) {
@@ -152,12 +149,11 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
         if (!remote.trim()) setRemote(folderName(picked));
       }
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     }
   };
 
   const pickAndroid = async () => {
-    setError("");
     try {
       const picked = await api.androidPickTree();
       if (picked) {
@@ -167,13 +163,11 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
         if (!remote.trim()) setRemote(folderName(name));
       }
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     }
   };
 
   const createRemoteFolder = async () => {
-    setError("");
-    setInfo("");
     const name = window.prompt(
       "Имя новой папки на NAS (можно указать вложенный путь через /)",
     );
@@ -192,9 +186,9 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
     try {
       await api.createFolder(target);
       setRemote(target);
-      setInfo(`Папка создана на NAS: /${target}`);
+      toast.success(`Папка создана на NAS: /${target}`);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setBusy(false);
     }
@@ -214,25 +208,21 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
       setTreeUri(job.source.value);
       setTreeName(job.source.value.split(":").pop() ?? "");
     }
-    setError("");
-    setInfo("");
   };
 
   const save = async () => {
-    setError("");
-    setInfo("");
     const sourceName = android ? folderName(treeName || treeUri) : folderName(localPath);
     const effectiveRemote = remote.trim() || sourceName;
     if (!effectiveRemote) {
-      setError("Укажите папку на NAS или выберите исходную папку");
+      toast.error("Укажите папку на NAS или выберите исходную папку");
       return;
     }
     if (android && !treeUri) {
-      setError("Выберите папку Android");
+      toast.error("Выберите папку Android");
       return;
     }
     if (!android && !localPath) {
-      setError("Выберите локальную папку");
+      toast.error("Выберите локальную папку");
       return;
     }
     setBusy(true);
@@ -248,22 +238,21 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
       };
       if (editingId) {
         onConfigChange(await api.syncUpdateJob({ id: editingId, ...payload }));
-        setInfo("Задание обновлено");
+        toast.success("Задание обновлено");
       } else {
         await api.syncAddJob(payload);
         onConfigChange(await api.getConfig());
-        setInfo("Задание добавлено");
+        toast.success("Задание добавлено");
       }
       resetForm();
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setBusy(false);
     }
   };
 
   const toggleDelete = async (job: SyncJob) => {
-    setError("");
     setBusy(true);
     try {
       onConfigChange(
@@ -280,32 +269,41 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
         }),
       );
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setBusy(false);
     }
   };
 
   const remove = async (job: SyncJob) => {
-    setError("");
     try {
       onConfigChange(await api.syncRemoveJob(job.id));
+      toast.success("Задание удалено");
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     }
   };
 
   const run = async (job: SyncJob) => {
     setRunningId(job.id);
     setProgress(null);
-    setSummary(null);
-    setError("");
     try {
       const result = await api.syncRunJob(job.id, setProgress);
-      setSummary(result);
+      const summary = `Загружено: ${result.uploaded}, скачано: ${result.downloaded}, удалено: ${result.deleted}, пропущено: ${result.skipped}, ошибок: ${result.failed}, ${formatBytes(result.bytes)}${
+        result.errors.length
+          ? `\n${result.errors.slice(0, 5).join("\n")}`
+          : ""
+      }`;
+      if (result.failed > 0) toast.error(summary);
+      else toast.success(summary);
       onConfigChange(await api.getConfig());
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
+      try {
+        onConfigChange(await api.getConfig());
+      } catch {
+        // config refresh is best-effort
+      }
     } finally {
       setRunningId("");
     }
@@ -459,8 +457,6 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
           )}
           <span className="spacer" />
         </div>
-        {error && <div className="error" style={{ marginTop: 12 }}>{error}</div>}
-        {info && <div className="success" style={{ marginTop: 12 }}>{info}</div>}
       </div>
 
       <div className="card">
@@ -584,16 +580,6 @@ export default function SyncView({ android, config, onConfigChange }: Props) {
           </div>
           );
         })}
-        {summary && (
-          <div className="success" style={{ marginTop: 12 }}>
-            Загружено: {summary.uploaded}, скачано: {summary.downloaded}, удалено:{" "}
-            {summary.deleted}, пропущено: {summary.skipped}, ошибок: {summary.failed},{" "}
-            {formatBytes(summary.bytes)}
-            {summary.errors.length > 0 && (
-              <div style={{ marginTop: 6 }}>{summary.errors.slice(0, 8).join("\n")}</div>
-            )}
-          </div>
-        )}
       </div>
       <FolderPickerDialog
         open={remotePickerOpen}

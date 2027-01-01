@@ -2340,6 +2340,18 @@ body.theme-light .sync-contents-note span {
   border: 1px solid rgba(140, 160, 210, 0.16);
   word-break: break-all;
 }
+.logs-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.logs-filter-summary {
+  margin-top: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .logs-list {
   display: flex;
   flex-direction: column;
@@ -2475,6 +2487,115 @@ body.theme-light .log-error {
   color: #991b1b;
   background: rgba(239, 68, 68, 0.07);
   border-color: rgba(185, 28, 28, 0.25);
+}
+
+.toast-viewport {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  width: min(640px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 10px 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(140, 160, 210, 0.3);
+  border-left: 4px solid #6b8cff;
+  background: rgba(16, 24, 46, 0.97);
+  color: #e9eefb;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(14px);
+  animation: toast-in 180ms ease-out;
+}
+.toast-success {
+  border-left-color: #2dd4bf;
+  background: rgba(12, 35, 42, 0.97);
+}
+.toast-error {
+  border-left-color: #ff6b6b;
+  background: rgba(48, 18, 26, 0.97);
+}
+.toast-warning {
+  border-left-color: #f59e0b;
+  background: rgba(45, 32, 12, 0.97);
+}
+.toast-info {
+  border-left-color: #6b8cff;
+}
+.toast-message {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 200px;
+  overflow: auto;
+}
+.toast-close {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 8px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: #b9c7e6;
+  font-size: 18px;
+  line-height: 1;
+}
+.toast-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+body.theme-light .toast {
+  background: rgba(255, 255, 255, 0.98);
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.2);
+}
+body.theme-light .toast-success {
+  background: rgba(236, 253, 250, 0.98);
+}
+body.theme-light .toast-error {
+  background: rgba(254, 242, 242, 0.98);
+}
+body.theme-light .toast-warning {
+  background: rgba(255, 251, 235, 0.98);
+}
+body.theme-light .toast-close {
+  background: rgba(15, 23, 42, 0.06);
+  color: #475569;
+}
+body.theme-light .toast-close:hover {
+  background: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+@media (max-width: 820px) {
+  .toast-viewport {
+    top: calc(10px + env(safe-area-inset-top));
+  }
 }
 
 .cert-card { max-width: 680px; width: min(680px, calc(100vw - 32px)); }

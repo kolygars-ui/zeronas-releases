@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { api, errorText, mimeFor } from "../api";
+import { useToast } from "../toast";
 import type { ViewerItem } from "../types";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
@@ -229,22 +230,22 @@ function VideoViewer({ item }: { item: ViewerItem }) {
   );
 }
 export default function Viewer({ items, index, onIndexChange, onClose }: Props) {
+  const toast = useToast();
   const item = items[index];
   const touchStart = useRef<{ x: number; y: number } | null>(null);
-  const [downloadNote, setDownloadNote] = useState("");
 
   const downloadCurrent = async () => {
     if (!item?.remotePath) return;
-    setDownloadNote("Скачивание…");
+    toast.info("Скачивание…");
     try {
       const saved = await api.downloadFile(
         item.remotePath,
         item.relativeDir,
         item.downloadConflict ?? "skip",
       );
-      setDownloadNote(`Сохранено: ${saved}`);
+      toast.success(`Сохранено: ${saved}`);
     } catch (cause) {
-      setDownloadNote(errorText(cause));
+      toast.error(errorText(cause));
     }
   };
 
@@ -334,7 +335,6 @@ export default function Viewer({ items, index, onIndexChange, onClose }: Props) 
             Закрыть
           </button>
         </div>
-        {downloadNote && <div className="hint">{downloadNote}</div>}
         <div className="viewer-stage">
           {item.kind === "video" ? (
             <VideoViewer item={item} />

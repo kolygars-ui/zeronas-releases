@@ -7,13 +7,12 @@ import {
   mediaUrl,
   mimeFor,
 } from "../api";
+import { useToast } from "../toast";
 import type {
-  DownloadResult,
   FileEntry,
   GalleryItem,
   PublicConfig,
   SyncProgress,
-  SyncSummary,
   ViewerItem,
 } from "../types";
 import ConfirmDialog from "./ConfirmDialog";
@@ -201,6 +200,7 @@ export default function GalleryView({
   refreshToken,
   onConfigChange,
 }: Props) {
+  const toast = useToast();
   const [mode, setMode] = useState<"nas" | "phone">("nas");
   const [rootPath, setRootPath] = useState(remoteGalleryPath || "Gallery");
   const [nasPath, setNasPath] = useState(remoteGalleryPath || "Gallery");
@@ -216,11 +216,9 @@ export default function GalleryView({
   const [syncPath, setSyncPath] = useState(remoteGalleryPath || "Gallery");
   const [pathInput, setPathInput] = useState(remoteGalleryPath || "Gallery");
   const [progress, setProgress] = useState<SyncProgress | null>(null);
-  const [summary, setSummary] = useState<SyncSummary | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<SyncProgress | null>(null);
-  const [downloadSummary, setDownloadSummary] = useState<DownloadResult | null>(null);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<SyncProgress | null>(null);
   const [downloadConflict, setDownloadConflict] = useState<"skip" | "rename">("skip");
@@ -228,7 +226,6 @@ export default function GalleryView({
   const [selectedNas, setSelectedNas] = useState<Set<string>>(new Set());
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [itemNote, setItemNote] = useState("");
   const [galleryPickerOpen, setGalleryPickerOpen] = useState(false);
 
   useEffect(() => {
@@ -269,7 +266,7 @@ export default function GalleryView({
     if (await loadNas(path)) return true;
     try {
       const created = await api.ensureGalleryFolder(path);
-      if (created) setItemNote(`Папка галереи создана: ${path}`);
+      if (created) toast.success(`Папка галереи создана: ${path}`);
       return await loadNas(path);
     } catch (cause) {
       setError(errorText(cause));
@@ -426,8 +423,6 @@ export default function GalleryView({
   };
 
   const downloadOne = async (entry: FileEntry) => {
-    setError("");
-    setItemNote("");
     try {
       const relative = entry.path.startsWith(`${rootPath}/`)
         ? entry.path.slice(rootPath.length + 1)
@@ -440,30 +435,29 @@ export default function GalleryView({
         parent,
         downloadConflict,
       );
-      setItemNote(`Сохранено: ${saved}`);
+      toast.success(`Сохранено: ${saved}`);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     }
   };
 
   const uploadToGallery = async () => {
     setUploadBusy(true);
     setUploadProgress(null);
-    setError("");
-    setItemNote("");
     try {
       await api.ensureGalleryFolder(nasPath);
       const result = await api.uploadFiles(nasPath, setUploadProgress, true);
-      setItemNote(
-        `Загружено: ${result.uploaded}, ошибок: ${result.failed}${
-          result.errors.length ? `\n${result.errors.slice(0, 5).join("\n")}` : ""
-        }`,
-      );
+      const summary = `Загружено: ${result.uploaded}, ошибок: ${result.failed}${
+        result.errors.length ? `\n${result.errors.slice(0, 5).join("\n")}` : ""
+      }`;
+      if (result.failed > 0) toast.error(summary);
+      else toast.success(summary);
       await loadNas(nasPath);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setUploadBusy(false);
+      setUploadProgress(null);
     }
   };
   const toggleNas = (path: string) => {
@@ -478,23 +472,26 @@ export default function GalleryView({
   const deleteSelected = async () => {
     if (selectedNas.size === 0) return;
     setDeleteBusy(true);
-    setError("");
     try {
       const result = await api.deletePaths([...selectedNas]);
-      setItemNote(`Удалено: ${result.deleted}, ошибок: ${result.failed}`);
+      const summary = `Удалено: ${result.deleted}, ошибок: ${result.failed}${
+        result.errors.length
+          ? `\n${result.errors.slice(0, 5).join("\n")}`
+          : ""
+      }`;
+      if (result.failed > 0) toast.error(summary);
+      else toast.success(summary);
       setSelectedNas(new Set());
       setNasSelectMode(false);
       await loadNas(nasPath);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setDeleteBusy(false);
     }
   };
   const downloadCurrent = async () => {
     setDownloadBusy(true);
-    setError("");
-    setDownloadSummary(null);
     setDownloadProgress(null);
     try {
       const result = await api.downloadGallery(
@@ -502,22 +499,27 @@ export default function GalleryView({
         downloadConflict,
         setDownloadProgress,
       );
-      setDownloadSummary(result);
+      const summary = `Скачано: ${result.downloaded}, пропущено: ${result.skipped}, ошибок: ${result.failed}, ${formatBytes(result.bytes)} → ${result.destination}${
+        result.errors.length
+          ? `\n${result.errors.slice(0, 5).join("\n")}`
+          : ""
+      }`;
+      if (result.failed > 0) toast.error(summary);
+      else toast.success(summary);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setDownloadBusy(false);
+      setDownloadProgress(null);
     }
   };
   const sync = async () => {
     const chosen = items.filter((item) => selected.has(item.uri));
     if (chosen.length === 0) {
-      setError("Выберите фотографии или папку для синхронизации");
+      toast.error("Выберите фотографии или папку для синхронизации");
       return;
     }
     setBackupBusy(true);
-    setError("");
-    setSummary(null);
     setProgress(null);
     try {
       const result = await api.syncGallery(
@@ -526,12 +528,19 @@ export default function GalleryView({
         conflictPolicy,
         setProgress,
       );
-      setSummary(result);
+      const summary = `Загружено: ${result.uploaded}, пропущено: ${result.skipped}, ошибок: ${result.failed}, объём: ${formatBytes(result.bytes)}${
+        result.errors.length
+          ? `\n${result.errors.slice(0, 5).join("\n")}`
+          : ""
+      }`;
+      if (result.failed > 0) toast.error(summary);
+      else toast.success(summary);
       await loadNas(remoteGalleryPath || "Gallery");
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setBackupBusy(false);
+      setProgress(null);
     }
   };
 
@@ -603,11 +612,6 @@ export default function GalleryView({
             Обновить
           </button>
         </div>
-        {itemNote && (
-          <div className="success" style={{ marginTop: 12, whiteSpace: "pre-wrap" }}>
-            {itemNote}
-          </div>
-        )}
         {uploadProgress && (
           <div style={{ marginTop: 12 }}>
             <div className="progress">
@@ -649,18 +653,6 @@ export default function GalleryView({
             </div>
             {downloadProgress.file && (
               <div className="hint mono">{downloadProgress.file}</div>
-            )}
-          </div>
-        )}
-        {downloadSummary && (
-          <div className="success" style={{ marginTop: 12 }}>
-            Скачано: {downloadSummary.downloaded}, пропущено:{" "}
-            {downloadSummary.skipped}, ошибок: {downloadSummary.failed},{" "}
-            {formatBytes(downloadSummary.bytes)} → {downloadSummary.destination}
-            {downloadSummary.errors.length > 0 && (
-              <div style={{ marginTop: 6 }}>
-                {downloadSummary.errors.slice(0, 8).join("\n")}
-              </div>
             )}
           </div>
         )}
@@ -737,17 +729,6 @@ export default function GalleryView({
                 </span>
               </div>
               {progress.file && <div className="hint mono">{progress.file}</div>}
-            </div>
-          )}
-          {summary && (
-            <div className="success" style={{ marginTop: 12 }}>
-              Загружено: {summary.uploaded}, пропущено: {summary.skipped}, ошибок:{" "}
-              {summary.failed}, объём: {formatBytes(summary.bytes)}
-              {summary.errors.length > 0 && (
-                <div style={{ marginTop: 6 }}>
-                  {summary.errors.slice(0, 8).join("\n")}
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -981,7 +962,6 @@ export default function GalleryView({
         onSelect={(path) => {
           setGalleryPickerOpen(false);
           void (async () => {
-            setError("");
             try {
               const next = await api.setGalleryPath(path);
               onConfigChange(next);
@@ -989,9 +969,9 @@ export default function GalleryView({
               setRootPath(path);
               setNasPath(path);
               setPathInput(path);
-              setItemNote(`Папка галереи выбрана: /${path}`);
+              toast.success(`Папка галереи выбрана: /${path}`);
             } catch (cause) {
-              setError(errorText(cause));
+              toast.error(errorText(cause));
             }
           })();
         }}

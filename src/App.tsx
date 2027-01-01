@@ -21,6 +21,7 @@ import Viewer from "./components/Viewer";
 import ArchiveViewer from "./components/ArchiveViewer";
 import CloudMark from "./components/CloudMark";
 import { applyTheme } from "./theme";
+import { useToast } from "./toast";
 
 type Tab = "files" | "gallery" | "sync" | "logs" | "settings";
 
@@ -49,6 +50,7 @@ const shortTitles: Record<Tab, string> = {
 };
 
 export default function App() {
+  const toast = useToast();
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("files");
@@ -82,7 +84,10 @@ export default function App() {
   const [externalEdit, setExternalEdit] = useState<ExternalEditSession | null>(null);
   const [externalChanged, setExternalChanged] = useState(false);
   const [externalSaveBusy, setExternalSaveBusy] = useState(false);
-  const [externalSaveMessage, setExternalSaveMessage] = useState("");
+
+  useEffect(() => {
+    toast.clear();
+  }, [tab, toast]);
 
   const refresh = useCallback(async () => {
     try {
@@ -186,7 +191,7 @@ export default function App() {
               setExternalChanged(false);
             }
           })
-          .catch((cause) => setError(errorText(cause)));
+          .catch((cause) => toast.error(errorText(cause)));
         return;
       }
       if (kind === "text" || kind === "pdf") {
@@ -200,7 +205,7 @@ export default function App() {
         kind,
       });
     },
-    [openViewer, config?.externalDocuments, config?.externalSaveEnabled],
+    [openViewer, config?.externalDocuments, config?.externalSaveEnabled, toast],
   );
 
   useEffect(() => {
@@ -304,16 +309,16 @@ export default function App() {
           if (!disposed) {
             setExternalEdit(null);
             setExternalChanged(false);
-            setExternalSaveMessage("");
+            toast.success(`Изменения сохранены на NAS: ${externalEdit.name}`);
           }
         } catch (cause) {
           if (!disposed) {
             setExternalChanged(true);
-            setExternalSaveMessage(errorText(cause));
+            toast.error(errorText(cause));
           }
         }
       } catch (cause) {
-        if (!disposed && externalChanged) setExternalSaveMessage(errorText(cause));
+        if (!disposed && externalChanged) toast.error(errorText(cause));
       } finally {
         busy = false;
       }
@@ -330,6 +335,7 @@ export default function App() {
     externalChanged,
     config?.externalSaveEnabled,
     config?.externalSaveMode,
+    toast,
   ]);
 
   if (!config) {
@@ -523,7 +529,6 @@ export default function App() {
                 if (config?.externalSaveEnabled) {
                   setExternalEdit(session);
                   setExternalChanged(false);
-                  setExternalSaveMessage("");
                 }
               }}
               externalDocuments={config.externalDocuments}
@@ -650,16 +655,12 @@ export default function App() {
                 : "Сохраните изменения в приложении, затем нажмите кнопку ниже."}
             </div>
           </div>
-          {externalSaveMessage && (
-            <div className="hint">{externalSaveMessage}</div>
-          )}
           <div className="row">
             <button
               className="btn primary"
               disabled={externalSaveBusy}
               onClick={async () => {
                 setExternalSaveBusy(true);
-                setExternalSaveMessage("");
                 try {
                   await api.saveExternalFile(
                     externalEdit.remotePath,
@@ -667,9 +668,9 @@ export default function App() {
                   );
                   setExternalEdit(null);
                   setExternalChanged(false);
-                  setExternalSaveMessage("");
+                  toast.success(`Файл сохранён на NAS: ${externalEdit.name}`);
                 } catch (cause) {
-                  setExternalSaveMessage(errorText(cause));
+                  toast.error(errorText(cause));
                 } finally {
                   setExternalSaveBusy(false);
                 }
@@ -682,7 +683,6 @@ export default function App() {
               onClick={() => {
                 setExternalEdit(null);
                 setExternalChanged(false);
-                setExternalSaveMessage("");
               }}
             >
               Закрыть

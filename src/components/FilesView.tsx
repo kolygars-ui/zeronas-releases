@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, formatBytes, formatDate, kindOfName, mediaUrl } from "../api";
-import type { DownloadResult, ExternalEditSession, FileEntry, SyncProgress, ViewerItem } from "../types";
+import { useToast } from "../toast";
+import type { ExternalEditSession, FileEntry, SyncProgress, ViewerItem } from "../types";
 import ConfirmDialog from "./ConfirmDialog";
 import ArchiveViewer from "./ArchiveViewer";
 
@@ -62,11 +63,11 @@ export default function FilesView({
   onExternalEdit,
   externalDocuments,
 }: Props) {
+  const toast = useToast();
   const [path, setPath] = useState("");
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [actionBusy, setActionBusy] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -79,19 +80,18 @@ export default function FilesView({
   const [folderBusy, setFolderBusy] = useState(false);
   const [folderProgress, setFolderProgress] = useState<SyncProgress | null>(null);
   const [singleDownloadPercent, setSingleDownloadPercent] = useState<number | null>(null);
-  const [folderResult, setFolderResult] = useState<DownloadResult | null>(null);
   const [uploadProgress, setUploadProgress] = useState<SyncProgress | null>(null);
   const seenRefreshToken = useRef(refreshToken);
 
   const load = useCallback(async (nextPath: string) => {
     setLoading(true);
-    setError("");
+    setLoadError("");
     try {
       const list = await api.ftpsList(nextPath);
       setEntries(list);
       setPath(nextPath);
     } catch (cause) {
-      setError(errorText(cause));
+      setLoadError(errorText(cause));
     } finally {
       setLoading(false);
     }
@@ -172,12 +172,10 @@ export default function FilesView({
     }
     if (kind === "file" || kind === "document") {
       setActionBusy(true);
-      setError("");
-      setMessage("");
       void api
         .openRemoteFile(entry.path)
         .then((file) => {
-          setMessage(
+          toast.success(
             kind === "document"
               ? "Документ открыт во внешнем приложении."
               : "Открыто во внешнем приложении",
@@ -191,7 +189,7 @@ export default function FilesView({
             });
           }
         })
-        .catch((cause) => setError(errorText(cause)))
+        .catch((cause) => toast.error(errorText(cause)))
         .finally(() => setActionBusy(false));
       return;
     }
@@ -216,40 +214,44 @@ export default function FilesView({
 
   const downloadFolder = async () => {
     setFolderBusy(true);
-    setError("");
-    setMessage("");
-    setFolderResult(null);
     setFolderProgress(null);
     setSingleDownloadPercent(null);
     try {
       const result = await api.downloadGallery(path, "rename", setFolderProgress);
-      setFolderResult(result);
+      const summary = `Скачано: ${result.downloaded}, пропущено: ${result.skipped}, ошибок: ${result.failed}, ${formatBytes(result.bytes)} → ${result.destination}${
+        result.errors.length
+          ? `\n${result.errors.slice(0, 5).join("\n")}`
+          : ""
+      }`;
+      if (result.failed > 0) toast.error(summary);
+      else toast.success(summary);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setFolderBusy(false);
+      setFolderProgress(null);
+      setSingleDownloadPercent(null);
     }
   };
   const upload = async (folder = false) => {
     setActionBusy(true);
     setUploadProgress(null);
     setSingleDownloadPercent(null);
-    setError("");
-    setMessage("");
     try {
       const result = folder
         ? await api.uploadFolder(path, setUploadProgress)
         : await api.uploadFiles(path, setUploadProgress);
-      setMessage(
-        `Загружено: ${result.uploaded}, ошибок: ${result.failed}${
-          result.errors.length ? `\n${result.errors.slice(0, 5).join("\n")}` : ""
-        }`,
-      );
+      const summary = `Загружено: ${result.uploaded}, ошибок: ${result.failed}${
+        result.errors.length ? `\n${result.errors.slice(0, 5).join("\n")}` : ""
+      }`;
+      if (result.failed > 0) toast.error(summary);
+      else toast.success(summary);
       await load(path);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setActionBusy(false);
+      setUploadProgress(null);
     }
   };
 
@@ -266,8 +268,6 @@ export default function FilesView({
       failed: 0,
       message: null,
     });
-    setError("");
-    setMessage("");
     const handleProgress = (progress: SyncProgress) => {
       const total = entry.size || progress.total;
       const sent = progress.bytes || progress.current;
@@ -283,22 +283,13 @@ export default function FilesView({
         undefined,
         handleProgress,
       );
-      setSingleDownloadPercent(100);
-      setFolderProgress({
-        phase: "done",
-        current: entry.size,
-        total: entry.size || 1,
-        file: entry.name,
-        bytes: entry.size,
-        skipped: 0,
-        failed: 0,
-        message: null,
-      });
-      setMessage(`Скачано: ${saved}`);
+      toast.success(`Скачано: ${saved}`);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setActionBusy(false);
+      setFolderProgress(null);
+      setSingleDownloadPercent(null);
     }
   };
 
@@ -309,14 +300,12 @@ export default function FilesView({
     if (!clean) return;
     const target = [path, clean].filter(Boolean).join("/");
     setActionBusy(true);
-    setError("");
-    setMessage("");
     try {
       await api.createFolder(target);
-      setMessage(`Папка создана: ${clean}`);
+      toast.success(`Папка создана: ${clean}`);
       await load(path);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setActionBusy(false);
     }
@@ -325,16 +314,20 @@ export default function FilesView({
   const deleteSelected = async () => {
     if (selected.size === 0) return;
     setActionBusy(true);
-    setError("");
-    setMessage("");
     try {
       const result = await api.deletePaths([...selected]);
-      setMessage(`Удалено: ${result.deleted}, ошибок: ${result.failed}`);
+      const summary = `Удалено: ${result.deleted}, ошибок: ${result.failed}${
+        result.errors.length
+          ? `\n${result.errors.slice(0, 5).join("\n")}`
+          : ""
+      }`;
+      if (result.failed > 0) toast.error(summary);
+      else toast.success(summary);
       setSelected(new Set());
       setSelectMode(false);
       await load(path);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setActionBusy(false);
     }
@@ -439,13 +432,6 @@ export default function FilesView({
             )}
           </div>
         )}
-        {folderResult && (
-          <div className="success" style={{ marginTop: 10 }}>
-            Скачано: {folderResult.downloaded}, пропущено: {folderResult.skipped},
-            ошибок: {folderResult.failed}, {formatBytes(folderResult.bytes)} →{" "}
-            {folderResult.destination}
-          </div>
-        )}
         {uploadProgress && (
           <div style={{ marginTop: 10 }}>
             <div className="progress">
@@ -481,9 +467,9 @@ export default function FilesView({
       </div>
 
       <div className="card" style={{ padding: 10 }}>
-        {error && (
+        {loadError && (
           <div className="error">
-            {error}
+            {loadError}
             <div className="row end" style={{ marginTop: 8 }}>
               <button className="btn" onClick={() => void load(path)}>
                 Повторить
@@ -491,8 +477,7 @@ export default function FilesView({
             </div>
           </div>
         )}
-        {message && <div className="success" style={{ whiteSpace: "pre-wrap" }}>{message}</div>}
-        {!error && entries.length === 0 && !loading && (
+        {!loadError && entries.length === 0 && !loading && (
           <div className="empty">Папка пуста</div>
         )}
         {loading && entries.length === 0 && <div className="empty">Загрузка…</div>}

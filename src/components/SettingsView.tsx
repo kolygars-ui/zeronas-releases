@@ -17,6 +17,7 @@ import CertificateDialog from "./CertificateDialog";
 import ColorPickerDialog from "./ColorPickerDialog";
 import FolderPickerDialog from "./FolderPickerDialog";
 import { DEFAULT_THEME_COLOR, applyTheme, normalizeHex } from "../theme";
+import { useToast } from "../toast";
 
 interface Props {
   android: boolean;
@@ -49,6 +50,7 @@ function Toggle({
 }
 
 export default function SettingsView({ android, config, onConfigChange }: Props) {
+  const toast = useToast();
   const [ftps, setFtps] = useState<FtpsConfig>(config.ftps);
   const [stableMode, setStableMode] = useState(config.stableMode);
   const [ftpsResetBusy, setFtpsResetBusy] = useState(false);
@@ -66,7 +68,6 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
   const [diagnosticsPath, setDiagnosticsPath] = useState(config.diagnosticsPath);
   const [diagnosticsPickerOpen, setDiagnosticsPickerOpen] = useState(false);
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
-  const [diagnosticsInfo, setDiagnosticsInfo] = useState("");
   const [fileNameScale, setFileNameScale] = useState(config.fileNameScale);
   const [fileViewMode, setFileViewMode] = useState(config.fileViewMode);
   const [treeShowFiles, setTreeShowFiles] = useState(config.treeShowFiles);
@@ -108,14 +109,11 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
   const [updateRepo, setUpdateRepo] = useState(config.updateRepo);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
-  const [updateMessage, setUpdateMessage] = useState("");
   const [planetInfo, setPlanetInfo] = useState<PlanetInfo | null>(null);
   const [planetBusy, setPlanetBusy] = useState(false);
-  const [planetMessage, setPlanetMessage] = useState("");
   const [zt, setZt] = useState<ZtStatus | null>(null);
   const [wireguard, setWireguard] = useState<WireGuardStatus | null>(null);
   const [wireguardBusy, setWireguardBusy] = useState(false);
-  const [wireguardInfo, setWireguardInfo] = useState("");
   const [aiEnabled, setAiEnabled] = useState(config.aiEnabled);
   const [aiAllowDownload, setAiAllowDownload] = useState(config.aiAllowDownload);
   const [aiAllowModify, setAiAllowModify] = useState(config.aiAllowModify);
@@ -125,8 +123,6 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
   const [aiDenyPaths, setAiDenyPaths] = useState<string[]>(config.aiDenyPaths);
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [aiDenyPickerOpen, setAiDenyPickerOpen] = useState(false);
-  const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
   const [uninstallBusy, setUninstallBusy] = useState(false);
@@ -196,8 +192,6 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const save = async () => {
     setBusy(true);
-    setError("");
-    setInfo("");
     try {
       const next = await api.saveSettings({
         ftps,
@@ -243,13 +237,13 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
       onConfigChange(next);
       setAiStatus(await api.aiStatus());
       setPassword("");
-      setInfo("Настройки сохранены");
+      toast.success("Настройки сохранены");
     } catch (cause) {
       const certificate = parseCertificateError(cause);
       if (certificate) {
         setCertPrompt({ certificate, retry: "save" });
       } else {
-        setError(errorText(cause));
+        toast.error(errorText(cause));
       }
     } finally {
       setBusy(false);
@@ -258,16 +252,14 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const sendErrorLog = async () => {
     setDiagnosticsBusy(true);
-    setError("");
-    setDiagnosticsInfo("");
     try {
       if (!diagnosticsPath.trim()) {
         throw new Error("Укажите папку на NAS для файла ошибок");
       }
       const message = await api.sendErrorLog(diagnosticsPath.trim());
-      setDiagnosticsInfo(message);
+      toast.success(message);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setDiagnosticsBusy(false);
     }
@@ -276,14 +268,12 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
   const applySystem = async () => {
     await save();
     setBusy(true);
-    setError("");
-    setInfo("");
     try {
       const message = await api.installSystem(systemInstallDir.trim());
       onConfigChange(await api.getConfig());
-      setInfo(message);
+      toast.success(message);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setBusy(false);
     }
@@ -291,14 +281,12 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const uninstall = async () => {
     setUninstallBusy(true);
-    setError("");
-    setInfo("");
     try {
       const message = await api.uninstallSystem(deleteDataOnUninstall);
-      setInfo(message);
+      toast.success(message);
       onConfigChange(await api.getConfig());
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setUninstallBusy(false);
     }
@@ -306,13 +294,11 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const clearData = async () => {
     setClearBusy(true);
-    setError("");
-    setInfo("");
     try {
       const message = await api.clearAppData();
-      setInfo(message);
+      toast.success(message);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setClearBusy(false);
     }
@@ -320,21 +306,19 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const test = async () => {
     setBusy(true);
-    setError("");
-    setInfo("");
     try {
       if (password.trim()) {
         await api.testConnection(ftps, password, networkId.trim(), connectionMode, ztMode);
       } else {
         await api.testConnectionSaved(ftps, networkId.trim(), connectionMode, ztMode);
       }
-      setInfo("Соединение установлено");
+      toast.success("Соединение установлено");
     } catch (cause) {
       const certificate = parseCertificateError(cause);
       if (certificate) {
         setCertPrompt({ certificate, retry: "test" });
       } else {
-        setError(errorText(cause));
+        toast.error(errorText(cause));
       }
     } finally {
       setBusy(false);
@@ -345,7 +329,6 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
     if (!certPrompt) return;
     const retry = certPrompt.retry;
     setCertBusy(true);
-    setError("");
     try {
       await api.trustFtpsCertificate(certPrompt.certificate);
       setCertPrompt(null);
@@ -356,7 +339,7 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
       }
     } catch (cause) {
       setCertPrompt(null);
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setCertBusy(false);
     }
@@ -364,14 +347,12 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const forgetCertificates = async () => {
     if (!window.confirm("Забыть все доверенные сертификаты FTPS?")) return;
-    setError("");
-    setInfo("");
     try {
       const next = await api.forgetFtpsCertificates();
       onConfigChange(next);
-      setInfo("Доверенные сертификаты удалены");
+      toast.success("Доверенные сертификаты удалены");
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     }
   };
 
@@ -380,18 +361,16 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
       setZt(await api.ztStatus(ztMode));
       setPlanetInfo(await api.getPlanet(ztMode));
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     }
   };
 
   const resetFtps = async () => {
     setFtpsResetBusy(true);
-    setError("");
-    setInfo("");
     try {
-      setInfo(await api.resetFtpsConnection());
+      toast.success(await api.resetFtpsConnection());
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setFtpsResetBusy(false);
     }
@@ -399,14 +378,12 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const join = async () => {
     setZtBusy(true);
-    setError("");
-    setInfo("");
     try {
       const status = await api.ztJoin(networkId.trim(), ztMode);
       setZt(status);
-      setInfo(status.message);
+      toast.success(status.message);
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setZtBusy(false);
     }
@@ -414,13 +391,12 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const leave = async (id = networkId) => {
     setZtBusy(true);
-    setError("");
     try {
       const status = await api.ztLeave(id.trim(), ztMode);
       setZt(status);
-      setInfo("Сеть отключена");
+      toast.success("Сеть отключена");
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setZtBusy(false);
     }
@@ -433,25 +409,23 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
   const copyText = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setInfo("Скопировано в буфер обмена");
+      toast.success("Скопировано в буфер обмена");
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     }
   };
 
   const pickWireGuard = async () => {
     setWireguardBusy(true);
-    setError("");
-    setWireguardInfo("");
     try {
       const path = await api.wireguardPickConfig();
       if (path) {
         onConfigChange(await api.getConfig());
         await refreshWireGuard();
-        setWireguardInfo("Конфигурация выбрана");
+        toast.success("Конфигурация выбрана");
       }
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setWireguardBusy(false);
     }
@@ -459,14 +433,12 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const connectWireGuard = async () => {
     setWireguardBusy(true);
-    setError("");
-    setWireguardInfo("");
     try {
-      setWireguardInfo(await api.wireguardConnect());
+      toast.success(await api.wireguardConnect());
       onConfigChange(await api.getConfig());
       await refreshWireGuard();
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setWireguardBusy(false);
     }
@@ -474,14 +446,12 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const disconnectWireGuard = async () => {
     setWireguardBusy(true);
-    setError("");
-    setWireguardInfo("");
     try {
-      setWireguardInfo(await api.wireguardDisconnect());
+      toast.success(await api.wireguardDisconnect());
       onConfigChange(await api.getConfig());
       await refreshWireGuard();
     } catch (cause) {
-      setError(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setWireguardBusy(false);
     }
@@ -489,14 +459,14 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const checkUpdates = async () => {
     setUpdateBusy(true);
-    setUpdateMessage("");
     setUpdateInfo(null);
     try {
       const result = await api.checkUpdate(updateRepo.trim() || undefined);
       setUpdateInfo(result);
-      setUpdateMessage(result.message);
+      if (result.available) toast.success(result.message);
+      else toast.info(result.message);
     } catch (cause) {
-      setUpdateMessage(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setUpdateBusy(false);
     }
@@ -505,12 +475,12 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
   const installUpdate = async () => {
     if (!updateInfo?.assetUrl || !updateInfo.assetName) return;
     setUpdateBusy(true);
-    setUpdateMessage("Скачивание обновления…");
+    toast.info("Скачивание обновления…");
     try {
       const message = await api.installUpdate(updateInfo.assetUrl, updateInfo.assetName);
-      setUpdateMessage(message);
+      toast.success(message);
     } catch (cause) {
-      setUpdateMessage(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setUpdateBusy(false);
     }
@@ -518,17 +488,16 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const selectPlanet = async () => {
     setPlanetBusy(true);
-    setPlanetMessage("");
     try {
       const result = await api.pickPlanet(ztMode);
       setPlanetInfo(result);
-      setPlanetMessage(
+      toast.success(
         ztMode === "system"
           ? "planet установлен в системный ZeroTier."
           : "planet выбран. Нажмите «Переподключить» в карточке ZeroTier, чтобы использовать только свой корневой сервер.",
       );
     } catch (cause) {
-      setPlanetMessage(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setPlanetBusy(false);
     }
@@ -536,13 +505,12 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
 
   const removePlanet = async () => {
     setPlanetBusy(true);
-    setPlanetMessage("");
     try {
       const result = await api.clearPlanet(ztMode);
       setPlanetInfo(result);
-      setPlanetMessage(result.message);
+      toast.success(result.message);
     } catch (cause) {
-      setPlanetMessage(errorText(cause));
+      toast.error(errorText(cause));
     } finally {
       setPlanetBusy(false);
     }
@@ -558,8 +526,6 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
     ztMode === "system" ? planetInfo?.systemSize ?? 0 : planetInfo?.size ?? 0;
   return (
     <div className="stack">
-      {error && <div className="error">{error}</div>}
-      {info && <div className="success">{info}</div>}
       <div className="card">
         <h3>Персонализация</h3>
         <div className="grid two">
@@ -813,9 +779,9 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
               className="btn"
               onClick={async () => {
                 try {
-                  setInfo(await api.testNotification());
+                  toast.info(await api.testNotification());
                 } catch (cause) {
-                  setError(errorText(cause));
+                  toast.error(errorText(cause));
                 }
               }}
             >
@@ -955,7 +921,7 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
                       const picked = await api.pickLocalFolder();
                       if (picked) setSystemInstallDir(picked);
                     } catch (cause) {
-                      setError(errorText(cause));
+                      toast.error(errorText(cause));
                     }
                   }}
                 >
@@ -1017,9 +983,9 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
               className="btn"
               onClick={async () => {
                 try {
-                  setInfo(await api.testNotification());
+                  toast.info(await api.testNotification());
                 } catch (cause) {
-                  setError(errorText(cause));
+                  toast.error(errorText(cause));
                 }
               }}
             >
@@ -1079,7 +1045,7 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
                     const picked = await api.pickLocalFolder();
                     if (picked) setDownloadDir(picked);
                   } catch (cause) {
-                    setError(errorText(cause));
+                    toast.error(errorText(cause));
                   }
                 }}
               >
@@ -1330,7 +1296,6 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
                     </button>
                   )}
                 </div>
-                {planetMessage && <div className="hint" style={{ marginTop: 8 }}>{planetMessage}</div>}
               </div>
             )}
 
@@ -1468,11 +1433,6 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
                 </button>
               )}
             </div>
-            {wireguardInfo && (
-              <div className="success" style={{ marginTop: 10 }}>
-                {wireguardInfo}
-              </div>
-            )}
           </div>
         )}
 
@@ -1653,11 +1613,6 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
             {updateInfo.publishedAt ? ` · ${updateInfo.publishedAt}` : ""}
           </div>
         )}
-        {updateMessage && (
-          <div className={`${updateInfo?.available ? "success" : "hint"}`} style={{ marginTop: 10 }}>
-            {updateMessage}
-          </div>
-        )}
         {updateInfo?.notes && (
           <pre className="hint" style={{ whiteSpace: "pre-wrap", marginTop: 10 }}>
             {updateInfo.notes}
@@ -1699,7 +1654,6 @@ export default function SettingsView({ android, config, onConfigChange }: Props)
           >
             {diagnosticsBusy ? "Отправка..." : "Отправить файл ошибок"}
           </button>
-          {diagnosticsInfo && <span className="small muted">{diagnosticsInfo}</span>}
         </div>
       </div>
 

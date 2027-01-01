@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { api, errorText, formatBytes, kindOfName, mimeFor } from "../api";
+import { useToast } from "../toast";
 import type { ArchiveEntry } from "../types";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
@@ -98,11 +99,11 @@ export default function ArchiveViewer({
   externalDocuments,
   onClose,
 }: Props) {
+  const toast = useToast();
   const [entries, setEntries] = useState<ArchiveEntry[]>([]);
   const [currentDir, setCurrentDir] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [note, setNote] = useState("");
   const [selected, setSelected] = useState<ArchiveEntry | null>(null);
   const [preview, setPreview] = useState<Preview>(null);
   const [pdfBuffer, setPdfBuffer] = useState<ArrayBuffer | null>(null);
@@ -119,7 +120,6 @@ export default function ArchiveViewer({
     setPreview(null);
     setPdfBuffer(null);
     setError("");
-    setNote("");
     setLoading(true);
     void api
       .archiveList(path)
@@ -193,7 +193,6 @@ export default function ArchiveViewer({
       setSelected(null);
       setPreview(null);
       setPdfBuffer(null);
-      setNote("");
       clearUrl();
       return;
     }
@@ -201,7 +200,6 @@ export default function ArchiveViewer({
     setSelected(entry);
     setPreview(null);
     setPdfBuffer(null);
-    setNote("");
     clearUrl();
     const kind = kindOfName(entry.name);
     setPreviewBusy(true);
@@ -211,7 +209,7 @@ export default function ArchiveViewer({
         setPreview({ kind: "text", text: document.text });
       } else if (kind === "document" || kind === "archive") {
         await api.archiveOpenEntry(path, entry.index);
-        setNote("Открыто в системном приложении");
+        toast.info("Открыто в системном приложении");
       } else if (kind === "text") {
         const buffer = await api.archiveRead(path, entry.index);
         setPreview({
@@ -231,7 +229,7 @@ export default function ArchiveViewer({
         setPreview({ kind: "pdf", pages: [], total: 0 });
       } else {
         await api.archiveOpenEntry(path, entry.index);
-        setNote("Открыто в системном приложении");
+        toast.info("Открыто в системном приложении");
       }
     } catch (cause) {
       setError(errorText(cause));
@@ -242,12 +240,12 @@ export default function ArchiveViewer({
 
   const downloadEntry = async () => {
     if (!selected) return;
-    setNote("Сохранение…");
+    toast.info("Сохранение…");
     try {
       const saved = await api.archiveSaveEntry(path, selected.index);
-      setNote(`Сохранено: ${saved}`);
+      toast.success(`Сохранено: ${saved}`);
     } catch (cause) {
-      setNote(errorText(cause));
+      toast.error(errorText(cause));
     }
   };
 
@@ -255,9 +253,9 @@ export default function ArchiveViewer({
     if (!selected) return;
     try {
       await api.archiveOpenEntry(path, selected.index);
-      setNote("Открыто в системном приложении");
+      toast.info("Открыто в системном приложении");
     } catch (cause) {
-      setNote(errorText(cause));
+      toast.error(errorText(cause));
     }
   };
 
@@ -281,7 +279,6 @@ export default function ArchiveViewer({
           </button>
         </div>
         {error && <div className="error" style={{ marginTop: 10 }}>{error}</div>}
-        {note && <div className="hint" style={{ marginTop: 10 }}>{note}</div>}
         <div className="archive-layout">
           <div className="archive-list">
             <div className="row archive-pathbar">
@@ -293,7 +290,6 @@ export default function ArchiveViewer({
                   setSelected(null);
                   setPreview(null);
                   setPdfBuffer(null);
-                  setNote("");
                   clearUrl();
                 }}
                 disabled={!currentDir}
