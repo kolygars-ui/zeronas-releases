@@ -1138,7 +1138,6 @@ pub async fn ftps_list(
     state: State<'_, AppState>,
     path: String,
 ) -> AppResult<Vec<FileEntry>> {
-    let _guard = state.inner.ftps_lock.lock().await;
     let full_cfg = state.config();
     let password = state.password()?;
     let operation = async {
@@ -2567,7 +2566,6 @@ pub async fn read_text_file(
     state: State<'_, AppState>,
     path: String,
 ) -> AppResult<String> {
-    let _guard = state.inner.ftps_lock.lock().await;
     let app_cfg = state.config();
     let password = state.password()?;
     let (cfg, path, _) = resolve_remote_path(&app_cfg, &path)?;
@@ -2595,7 +2593,6 @@ pub async fn read_file_bytes(
     state: State<'_, AppState>,
     path: String,
 ) -> AppResult<tauri::ipc::Response> {
-    let _guard = state.inner.ftps_lock.lock().await;
     let operation = async {
         let app_cfg = state.config();
         let password = state.password()?;

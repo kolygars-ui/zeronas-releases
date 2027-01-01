@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, formatBytes, formatDate, kindOfName, mediaUrl } from "../api";
 import type { DownloadResult, ExternalEditSession, FileEntry, SyncProgress, ViewerItem } from "../types";
 import ConfirmDialog from "./ConfirmDialog";
@@ -81,6 +81,7 @@ export default function FilesView({
   const [singleDownloadPercent, setSingleDownloadPercent] = useState<number | null>(null);
   const [folderResult, setFolderResult] = useState<DownloadResult | null>(null);
   const [uploadProgress, setUploadProgress] = useState<SyncProgress | null>(null);
+  const seenRefreshToken = useRef(refreshToken);
 
   const load = useCallback(async (nextPath: string) => {
     setLoading(true);
@@ -101,7 +102,9 @@ export default function FilesView({
   }, [load]);
 
   useEffect(() => {
-    if (refreshToken > 0) void load(path);
+    if (refreshToken === seenRefreshToken.current) return;
+    seenRefreshToken.current = refreshToken;
+    void load(path);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshToken]);
 

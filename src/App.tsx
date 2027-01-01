@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { exit, onBackButtonPress } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { api, errorText, formatBytes, kindOfName, mediaUrl } from "./api";
@@ -59,7 +59,8 @@ export default function App() {
     path: string;
     name: string;
   } | null>(null);
-  const [refreshToken] = useState(0);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const previousActiveTransfers = useRef(0);
   const [filesPath, setFilesPath] = useState("");
   const [filesBackToken, setFilesBackToken] = useState(0);
   const [galleryBackToken, setGalleryBackToken] = useState(0);
@@ -133,6 +134,18 @@ export default function App() {
       unlisten?.();
     };
   }, [config?.android]);
+
+  const activeTransferCount = transfers.filter(
+    (item) => item.status === "queued" || item.status === "active",
+  ).length;
+
+  useEffect(() => {
+    const previous = previousActiveTransfers.current;
+    previousActiveTransfers.current = activeTransferCount;
+    if (previous > 0 && activeTransferCount === 0) {
+      setRefreshToken((value) => value + 1);
+    }
+  }, [activeTransferCount]);
 
   useEffect(() => {
     if (config?.android && config.setupComplete) {

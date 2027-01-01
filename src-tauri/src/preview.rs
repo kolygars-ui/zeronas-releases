@@ -77,7 +77,6 @@ async fn read_remote_bytes(
     state: &AppState,
     path: &str,
 ) -> AppResult<Vec<u8>> {
-    let _guard = state.inner.ftps_lock.lock().await;
     let app_cfg = state.config();
     let password = state.password()?;
     let (cfg, path, _) = crate::commands::resolve_remote_path(&app_cfg, path)?;
