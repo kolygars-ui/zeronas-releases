@@ -226,6 +226,8 @@ pub struct AppConfig {
     pub path_font_scale_v2: bool,
     #[serde(default)]
     pub path_font_scale_v3: bool,
+    #[serde(default)]
+    pub path_font_scale_v4: bool,
     #[serde(default = "default_file_view_mode")]
     pub file_view_mode: String,
     #[serde(default = "default_true")]
@@ -395,6 +397,7 @@ impl Default for AppConfig {
             path_font_scale: default_path_font_scale(),
             path_font_scale_v2: true,
             path_font_scale_v3: true,
+            path_font_scale_v4: true,
             file_view_mode: default_file_view_mode(),
             tree_show_files: true,
             tree_font_scale: default_tree_font_scale(),
@@ -464,12 +467,13 @@ impl AppConfig {
         {
             cfg.normalize_root_model();
             // The path font scale base changed between releases (19px ->
-            // 57px -> 19px). Reset values saved with an older base once.
+            // 57px -> 19px -> 13.3px). Reset values saved with an older base once.
             let mut migrated = false;
-            if !cfg.path_font_scale_v2 || !cfg.path_font_scale_v3 {
+            if !cfg.path_font_scale_v2 || !cfg.path_font_scale_v3 || !cfg.path_font_scale_v4 {
                 cfg.path_font_scale = default_path_font_scale();
                 cfg.path_font_scale_v2 = true;
                 cfg.path_font_scale_v3 = true;
+                cfg.path_font_scale_v4 = true;
                 migrated = true;
             }
             if migrated {
@@ -486,6 +490,7 @@ impl AppConfig {
             cfg.path_font_scale = default_path_font_scale();
             cfg.path_font_scale_v2 = true;
             cfg.path_font_scale_v3 = true;
+            cfg.path_font_scale_v4 = true;
             if cfg.save(dir).is_ok() {
                 if let Some(password) = password {
                     let _ = save_password(dir, &cfg.ftps, &password);
