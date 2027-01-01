@@ -541,7 +541,7 @@ export default function FilesView({
         <div className="field files-path-field">
           <label>Текущая папка на NAS</label>
           <div className="files-path-line">
-            <div className="path-breadcrumbs mono" aria-label="Текущая папка на NAS">
+            <div className="path-breadcrumbs" aria-label="Текущая папка на NAS">
               <button
                 type="button"
                 className={`path-crumb ${segments.length === 0 ? "current" : ""}`}

@@ -813,6 +813,7 @@ button {
   border-radius: 10px;
   border: 1px solid rgba(140, 160, 210, 0.22);
   background: rgba(6, 10, 22, 0.7);
+  font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
   font-size: calc(57px * var(--path-font-scale, 1));
   font-weight: 600;
   line-height: 1.3;
