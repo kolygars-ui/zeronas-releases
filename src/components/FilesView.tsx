@@ -353,7 +353,7 @@ export default function FilesView({
             onClick={() => void load("")}
             disabled={!path || loading}
           >
-            В корень
+            В /
           </button>
           <select
             className="sort-select"
@@ -469,7 +469,7 @@ export default function FilesView({
         <div className="field" style={{ marginTop: 10 }}>
           <label>Текущая папка на NAS</label>
           <input
-            value={["Корень", ...segments].join(" / ")}
+            value={`/${segments.join("/")}`}
             readOnly
             spellCheck={false}
             className="mono path-display"

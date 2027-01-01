@@ -786,7 +786,7 @@ export default function GalleryView({
                 Назад
               </button>
               <button className="btn" onClick={() => openRoot(rootPath)}>
-                В корень
+                В папку галереи
               </button>
               <button className="btn" onClick={() => openRoot(pathInput)}>
                 Открыть

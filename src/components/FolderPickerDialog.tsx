@@ -126,7 +126,7 @@ export default function FolderPickerDialog({
             Вверх
           </button>
           <button className="btn" onClick={() => setPath("")} disabled={!path}>
-            В корень
+            В /
           </button>
           <span className="folder-pick-path mono">/{path}</span>
           {allowCreate && (

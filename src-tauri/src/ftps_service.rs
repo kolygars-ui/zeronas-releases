@@ -953,46 +953,121 @@ async fn list_entries(
     abs: &str,
     supports_mlsd: bool,
 ) -> AppResult<Vec<FileEntry>> {
-    let mut files: Vec<FtpListFile> = Vec::new();
-    let mut use_fallback = !supports_mlsd;
+    let mut entries = Vec::new();
+    let mut mlsd_had_lines = false;
     if supports_mlsd {
         match stream.mlsd(Some(abs)).await {
             Ok(lines) => {
-                let mut parsed_any = false;
-                for line in &lines {
-                    if let Ok(file) = ListParser::parse_mlsd(line) {
-                        parsed_any = true;
-                        files.push(file);
+                mlsd_had_lines = !lines.is_empty();
+                for line in lines {
+                    if let Some(entry) = parse_mlsd_entry(&line) {
+                        entries.push(entry);
                     }
                 }
-                if !lines.is_empty() && !parsed_any {
-                    use_fallback = true;
+            }
+            Err(error) => {
+                log::debug!("FTPS: MLSD {abs} не сработал ({error}), пробую LIST");
+            }
+        }
+    }
+    if entries.is_empty() {
+        match stream.list(Some(abs)).await {
+            Ok(lines) => {
+                for line in lines {
+                    if let Some(entry) = parse_list_entry(&line) {
+                        entries.push(entry);
+                    }
                 }
             }
-            Err(_) => use_fallback = true,
-        }
-    }
-    if use_fallback {
-        files.clear();
-        let lines = stream
-            .list(Some(abs))
-            .await
-            .map_err(|error| AppError::msg(format!("FTPS: список {abs}: {error}")))?;
-        for line in lines {
-            if let Ok(file) = ListParser::parse_posix(&line)
-                .or_else(|_| ListParser::parse_dos(&line))
-            {
-                files.push(file);
+            Err(error) => {
+                if mlsd_had_lines {
+                    // MLSD already returned a valid (possibly empty) listing.
+                    log::debug!("FTPS: LIST {abs} не сработал после MLSD: {error}");
+                } else {
+                    return Err(AppError::msg(format!("FTPS: список {abs}: {error}")));
+                }
             }
-        }
-    }
-    let mut entries = Vec::new();
-    for file in files {
-        if let Some(entry) = file_entry_from_ftp(&file) {
-            entries.push(entry);
         }
     }
     Ok(entries)
+}
+
+/// Lenient MLSD parser. The `suppaftp` parser rejects an entry completely when
+/// `UNIX.mode` has five digits (setgid/sticky bits, e.g. `02775`), which hides
+/// all folders on servers using such modes. We only need type, size and modify.
+fn parse_mlsd_entry(line: &str) -> Option<FileEntry> {
+    let (facts, raw_name) = if let Some(name) = line.strip_prefix(' ') {
+        ("", name)
+    } else if let Some(index) = line.find("; ") {
+        (&line[..=index], &line[index + 2..])
+    } else {
+        return None;
+    };
+    let raw = raw_name.trim_end_matches('/');
+    let name = raw.rsplit('/').next().unwrap_or(raw).to_string();
+    if name.is_empty() || name == "." || name == ".." {
+        return None;
+    }
+    let mut kind = "";
+    let mut size = 0u64;
+    let mut modified = 0i64;
+    for token in facts.split(';') {
+        let Some((key, value)) = token.split_once('=') else {
+            continue;
+        };
+        match key.trim().to_ascii_lowercase().as_str() {
+            "type" => kind = value.trim(),
+            "size" => size = value.trim().parse().unwrap_or(0),
+            "modify" => modified = parse_mlsd_timestamp(value.trim()).unwrap_or(0),
+            _ => {}
+        }
+    }
+    let is_dir = matches!(kind.to_ascii_lowercase().as_str(), "dir" | "cdir" | "pdir");
+    if kind.is_empty() {
+        return None;
+    }
+    Some(FileEntry {
+        extension: if is_dir {
+            String::new()
+        } else {
+            name.rsplit_once('.')
+                .map(|(_, ext)| ext.to_ascii_lowercase())
+                .unwrap_or_default()
+        },
+        path: name.clone(),
+        name,
+        is_dir,
+        is_share: false,
+        size: if is_dir { 0 } else { size },
+        modified,
+    })
+}
+
+fn parse_mlsd_timestamp(value: &str) -> Option<i64> {
+    let base = value.split('.').next().unwrap_or(value);
+    if base.len() < 14 || !base.as_bytes()[..14].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| base[range].parse::<u32>().ok();
+    let year = number(0..4)? as i32;
+    let month = time::Month::try_from(number(4..6)? as u8).ok()?;
+    let day = number(6..8)? as u8;
+    let hour = number(8..10)? as u8;
+    let minute = number(10..12)? as u8;
+    let second = number(12..14)? as u8;
+    let date = time::Date::from_calendar_date(year, month, day).ok()?;
+    let time = time::Time::from_hms(hour, minute, second).ok()?;
+    Some(time::PrimitiveDateTime::new(date, time).assume_utc().unix_timestamp())
+}
+
+fn parse_list_entry(line: &str) -> Option<FileEntry> {
+    if let Ok(file) = ListParser::parse_posix(line) {
+        return file_entry_from_ftp(&file);
+    }
+    if let Ok(file) = ListParser::parse_dos(line) {
+        return file_entry_from_ftp(&file);
+    }
+    None
 }
 
 fn file_entry_from_ftp(file: &FtpListFile) -> Option<FileEntry> {
@@ -1523,6 +1598,30 @@ mod tests {
         assert_eq!(join_abs("Save", "Docs/a.txt"), "/Save/Docs/a.txt");
         assert_eq!(join_abs("/", ""), "/");
         assert_eq!(normalize_rel("a/../b/./c"), "b/c");
+    }
+
+    #[test]
+    fn parses_mlsd_entries_with_setgid_modes() {
+        let save = parse_mlsd_entry(
+            "modify=20261216142115;perm=;type=dir;unique=851U22C0001;UNIX.group=100;UNIX.groupname=users;UNIX.mode=02770;UNIX.owner=0;UNIX.ownername=Arseniy; Save",
+        )
+        .expect("directory must parse");
+        assert_eq!(save.name, "Save");
+        assert!(save.is_dir);
+        assert!(save.modified > 0);
+        let nas = parse_mlsd_entry(
+            "modify=20261211082223;perm=;type=dir;unique=31U23CF648B6F9DF178;UNIX.group=100;UNIX.groupname=users;UNIX.mode=02775;UNIX.owner=0;UNIX.ownername=Arseniy; NAS",
+        )
+        .expect("directory with sticky bit must parse");
+        assert_eq!(nas.name, "NAS");
+        assert!(nas.is_dir);
+        assert!(parse_mlsd_entry("type=cdir;modify=20261231172339; .").is_none());
+        let file = parse_mlsd_entry("type=file;size=123;modify=20261216142115; report.txt")
+            .expect("file must parse");
+        assert_eq!(file.name, "report.txt");
+        assert!(!file.is_dir);
+        assert_eq!(file.size, 123);
+        assert_eq!(file.extension, "txt");
     }
 
     fn live_config(port: u16, mode: &str) -> FtpsConfig {
