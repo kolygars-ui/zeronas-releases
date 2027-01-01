@@ -81,9 +81,42 @@ export default function FilesView({
   const [folderProgress, setFolderProgress] = useState<SyncProgress | null>(null);
   const [singleDownloadPercent, setSingleDownloadPercent] = useState<number | null>(null);
   const [uploadProgress, setUploadProgress] = useState<SyncProgress | null>(null);
+  const [compactMenu, setCompactMenu] = useState(false);
   const seenRefreshToken = useRef(refreshToken);
   const uploadToken = useRef(0);
   const downloadToken = useRef(0);
+  const menuCardRef = useRef<HTMLDivElement>(null);
+  const lastScrollTopRef = useRef(0);
+  const ignoreScrollUntilRef = useRef(0);
+
+  useEffect(() => {
+    const scroller = menuCardRef.current?.closest(".content") as HTMLElement | null;
+    if (!scroller) return;
+    const initialTop = scroller.scrollTop;
+    lastScrollTopRef.current = initialTop;
+    setCompactMenu(initialTop > 140);
+    const onScroll = () => {
+      const top = scroller.scrollTop;
+      const previous = lastScrollTopRef.current;
+      lastScrollTopRef.current = top;
+      if (performance.now() < ignoreScrollUntilRef.current) return;
+      if (top <= 60) {
+        setCompactMenu(false);
+        return;
+      }
+      if (top > previous + 0.5 && top > 140) {
+        setCompactMenu(true);
+      }
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, []);
+
+  const expandMenu = () => {
+    if (!compactMenu) return;
+    ignoreScrollUntilRef.current = performance.now() + 350;
+    setCompactMenu(false);
+  };
 
   const load = useCallback(async (nextPath: string) => {
     setLoading(true);
@@ -361,7 +394,12 @@ export default function FilesView({
 
   return (
     <div className="stack">
-      <div className="card">
+      <div
+        ref={menuCardRef}
+        className={`card files-menu-card${compactMenu ? " compact" : ""}`}
+        onClick={expandMenu}
+        title={compactMenu ? "Нажмите, чтобы развернуть меню" : undefined}
+      >
         <div className="row files-toolbar-row">
           <button
             className="btn"
@@ -412,7 +450,7 @@ export default function FilesView({
             {folderBusy ? "Скачивание…" : "Скачать папку"}
           </button>
           <button
-            className="btn"
+            className={selectMode ? "btn" : "btn danger"}
             onClick={() => {
               setSelectMode((value) => !value);
               setSelected(new Set());
@@ -450,7 +488,7 @@ export default function FilesView({
           <span className="spacer" />
         </div>
         {folderProgress && (
-          <div style={{ marginTop: 10 }}>
+          <div className="files-menu-progress" style={{ marginTop: 10 }}>
             <div className="progress">
               <div
                 style={{
@@ -478,7 +516,7 @@ export default function FilesView({
           </div>
         )}
         {uploadProgress && (
-          <div style={{ marginTop: 10 }}>
+          <div className="files-menu-progress" style={{ marginTop: 10 }}>
             <div className="progress">
               <div
                 style={{
@@ -500,42 +538,51 @@ export default function FilesView({
             )}
           </div>
         )}
-        <div className="field" style={{ marginTop: 10 }}>
+        <div className="field files-path-field">
           <label>Текущая папка на NAS</label>
-          <div className="path-breadcrumbs mono" aria-label="Текущая папка на NAS">
-            <button
-              type="button"
-              className={`path-crumb ${segments.length === 0 ? "current" : ""}`}
-              onClick={() => {
-                if (path) void load("");
-              }}
-              disabled={loading || segments.length === 0}
-              aria-current={segments.length === 0 ? "page" : undefined}
-              title="Корень NAS"
-            >
-              /
-            </button>
-            {segments.map((segment, index) => {
-              const target = segments.slice(0, index + 1).join("/");
-              const isCurrent = index === segments.length - 1;
-              return (
-                <span className="path-crumb-item" key={target}>
-                  <span className="path-crumb-sep">/</span>
-                  <button
-                    type="button"
-                    className={`path-crumb ${isCurrent ? "current" : ""}`}
-                    onClick={() => {
-                      if (!isCurrent) void load(target);
-                    }}
-                    disabled={loading || isCurrent}
-                    aria-current={isCurrent ? "page" : undefined}
-                    title={isCurrent ? `Текущая папка: /${target}` : `Перейти в /${target}`}
-                  >
-                    {segment}
-                  </button>
-                </span>
-              );
-            })}
+          <div className="files-path-line">
+            <div className="path-breadcrumbs mono" aria-label="Текущая папка на NAS">
+              <button
+                type="button"
+                className={`path-crumb ${segments.length === 0 ? "current" : ""}`}
+                onClick={() => {
+                  if (!loading && path) void load("");
+                }}
+                aria-current={segments.length === 0 ? "page" : undefined}
+                title="Корень NAS"
+              >
+                /
+              </button>
+              {segments.map((segment, index) => {
+                const target = segments.slice(0, index + 1).join("/");
+                const isCurrent = index === segments.length - 1;
+                return (
+                  <span className="path-crumb-item" key={target}>
+                    <span className="path-crumb-sep">/</span>
+                    <button
+                      type="button"
+                      className={`path-crumb ${isCurrent ? "current" : ""}`}
+                      onClick={() => {
+                        if (!loading && !isCurrent) void load(target);
+                      }}
+                      aria-current={isCurrent ? "page" : undefined}
+                      title={
+                        isCurrent
+                          ? `Текущая папка: /${target}`
+                          : `Перейти в /${target}`
+                      }
+                    >
+                      {segment}
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+            {compactMenu && (
+              <span className="files-menu-expand" aria-hidden="true">
+                ▾
+              </span>
+            )}
           </div>
         </div>
       </div>

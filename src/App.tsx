@@ -269,6 +269,11 @@ export default function App() {
     return () => window.removeEventListener("mousedown", onMouseBack);
   }, [viewer, tab, filesPath, galleryCanBack]);
 
+  const scrollToTop = () => {
+    const content = document.querySelector<HTMLElement>(".content");
+    content?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   const toggleNav = () => {
     setNavCollapsed((value) => {
       const next = !value;
@@ -511,6 +516,15 @@ export default function App() {
               onClick={() => setTreeVisible((value) => !value)}
             >
               {treeVisible ? "Скрыть дерево" : "Показать дерево"}
+            </button>
+          )}
+          {tab === "files" && (
+            <button
+              className="btn ghost"
+              onClick={scrollToTop}
+              title="Прокрутить к началу страницы"
+            >
+              Вверх
             </button>
           )}
         </header>
